@@ -24,9 +24,9 @@ import {
   isBlank,
   isLocked,
   parseDateKey,
-  todayKey,
 } from "@/lib/accounting";
 import { useLedger } from "@/lib/store";
+import { useToday } from "@/lib/config";
 import { DEMO_MONTH, DEMO_YEAR } from "@/data/demo";
 import { branchShort, branchesForMonth, can, useBranches, useCurrentUser } from "@/lib/directory";
 import { CARD, Figure, LABEL, MonthNav, PRIMARY, PageTitle, mono, syne } from "@/components/shared";
@@ -38,12 +38,12 @@ export default function Overview() {
   const ledger = useLedger();
   const [year, setYear] = useState(DEMO_YEAR);
   const [month, setMonth] = useState(DEMO_MONTH);
-  const today = todayKey();
+  const today = useToday();
   const user = useCurrentUser();
   const allBranches = useBranches();
   const branches = branchesForMonth(allBranches, ledger, year, month);
   const firstOfMonth = dateKey(year, month, 1);
-  const closed = isLocked(firstOfMonth);
+  const closed = isLocked(firstOfMonth, today);
 
   const months = branches.map((b) => branchMonth(ledger, b.id, year, month));
   const sum = months.reduce(

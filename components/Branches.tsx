@@ -18,9 +18,9 @@ import {
   formatNaira,
   isBlank,
   parseDateKey,
-  todayKey,
 } from "@/lib/accounting";
 import { useLedger } from "@/lib/store";
+import { useToday } from "@/lib/config";
 import {
   Branch,
   addBranch,
@@ -110,7 +110,7 @@ function BranchCard({ branch, admin }: { branch: Branch; admin: boolean }) {
   const [message, setMessage] = useState<Message>({});
 
   /* This month so far, so an admin can see what a branch is doing before archiving it. */
-  const today = todayKey();
+  const today = useToday();
   const now = parseDateKey(today);
   const year = now.getFullYear();
   const month = now.getMonth();

@@ -23,6 +23,7 @@ import {
   salaryKey,
 } from "./accounting";
 import { Result, currentUserCan } from "./directory";
+import { today } from "./config";
 import { seedLedger } from "@/data/demo";
 
 const KEY = "sonichoice.accounting.v1";
@@ -82,7 +83,7 @@ export function getEntry(branchId: string, date: string): Entry | undefined {
  * Returns whether anything was saved.
  */
 export function saveEntry(entry: Entry): boolean {
-  if (isLocked(entry.date) || !currentUserCan("edit-book")) return false;
+  if (isLocked(entry.date, today()) || !currentUserCan("edit-book")) return false;
   const current = read();
   write({
     ...current,
@@ -100,7 +101,7 @@ export function saveEntry(entry: Entry): boolean {
 /** `month` is YYYY-MM. Same refusals as saveEntry. */
 export function saveSalary(month: string, branchId: string, amount: number): boolean {
   const [y, m] = month.split("-").map(Number);
-  if (isLocked(dateKey(y, m - 1, 1)) || !currentUserCan("edit-book")) return false;
+  if (isLocked(dateKey(y, m - 1, 1), today()) || !currentUserCan("edit-book")) return false;
   const current = read();
   write({
     ...current,

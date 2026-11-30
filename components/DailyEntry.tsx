@@ -48,12 +48,12 @@ import {
   operatingTotal,
   parseAmount,
   parseDateKey,
-  todayKey,
   weekOfMonth,
   weekdayLetter,
   workingDays,
 } from "@/lib/accounting";
 import { saveEntry, useLedger } from "@/lib/store";
+import { useToday } from "@/lib/config";
 import { branchShort, can, roleLabel, useBranches, useCurrentUser } from "@/lib/directory";
 import {
   BranchTabs,
@@ -307,7 +307,7 @@ export default function DailyEntry({
   const user = useCurrentUser();
   const branches = useBranches();
   const open = branches.filter((b) => b.active);
-  const today = todayKey();
+  const today = useToday();
 
   const [branchId, setBranchId] = useState(
     initialBranchId && branches.some((b) => b.id === initialBranchId)
@@ -387,7 +387,7 @@ export default function DailyEntry({
   );
 
   const sunday = isSunday(date);
-  const locked = isLocked(date);
+  const locked = isLocked(date, today);
   const allowed = can(user, "edit-book");
   const readOnly = locked || !allowed || sunday;
 

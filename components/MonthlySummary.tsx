@@ -26,6 +26,7 @@ import {
   weeksInMonth,
 } from "@/lib/accounting";
 import { saveSalary, useLedger } from "@/lib/store";
+import { useToday } from "@/lib/config";
 import { DEMO_MONTH, DEMO_YEAR } from "@/data/demo";
 import { Branch, branchesForMonth, can, useBranches, useCurrentUser } from "@/lib/directory";
 import {
@@ -256,7 +257,8 @@ function SalaryRow({
   const user = useCurrentUser();
   const key = monthKey(year, month);
   const firstDay = dateKey(year, month, 1);
-  const locked = isLocked(firstDay);
+  const today = useToday();
+  const locked = isLocked(firstDay, today);
   const readOnly = locked || !can(user, "edit-book");
 
   return (
