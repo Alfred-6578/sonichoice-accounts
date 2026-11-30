@@ -1,10 +1,12 @@
 /**
  * Who can sign in, what they may do, and which branches exist.
  *
- * Like the ledger, this lives in the browser until there is an accounting
- * service, and every change goes through the functions here so swapping in an
- * API touches this file and nothing above it. Until then sign-in is a demo:
- * it shapes who sees what, it does not protect the figures.
+ * Signing in, signing out and "who am I" go to the accounts API: the session
+ * is an HttpOnly cookie the server sets, and the permissions come from the
+ * server too. Staff, profile edits and branches still live in the browser
+ * until their phases of the move land; every change goes through the
+ * functions here, so swapping each one over touches this file and nothing
+ * above it.
  *
  * Branches used to be a fixed list. They are data now, with one rule that
  * matters: a branch's id never changes once created, because every entry and
@@ -14,15 +16,18 @@
 
 "use client";
 
+import { useSyncExternalStore } from "react";
 import { Ledger, monthKey, salaryKey, workingDays, entryKey } from "./accounting";
 import { MIN_PASSWORD, hashPassword, newSalt } from "./password";
 import { persisted } from "./persist";
+import { ApiError, api, attempt, onSignedOut } from "./api";
 import { SEED_BRANCHES, seedUsers } from "@/data/demo";
 
 /* ── types ─────────────────────────────────────────────────────────────── */
 
 export type Role = "admin" | "accountant" | "viewer";
 
+/** A person as the API describes them. */
 export type User = {
   id: string;
   name: string;
@@ -31,10 +36,16 @@ export type User = {
   role: Role;
   /** Switched-off accounts keep their name on entries they made. */
   active: boolean;
-  salt: string;
-  passwordHash: string;
   createdAt: string;
+  updatedAt?: string;
+  lastSignInAt?: string | null;
+  daysWrittenUp?: number;
+  /** What the server will let them do. Only GET /me and sign-in carry it. */
+  permissions?: Permission[];
 };
+
+/** The browser-held staff list, until Staff moves to the API (phase 5). */
+export type LocalUser = User & { salt: string; passwordHash: string };
 
 export type Branch = {
   /** Permanent. Entries are keyed by it. */
@@ -46,8 +57,6 @@ export type Branch = {
   /** Archived branches leave Enter day but stay in the months they have figures for. */
   active: boolean;
 };
-
-type Session = { userId: string; signedInAt: string } | null;
 
 export type Result = { ok: true } | { ok: false; error: string };
 const fail = (error: string): Result => ({ ok: false, error });
@@ -77,6 +86,8 @@ export const roleLabel = (role: Role) => ROLES.find((r) => r.id === role)?.label
 
 export type Permission = "edit-book" | "manage-staff" | "manage-branches" | "manage-categories";
 
+/* The server's grants, for staff rows that carry no `permissions` of their
+   own. The signed-in user always has the server's list. */
 const GRANTS: Record<Role, Permission[]> = {
   admin: ["edit-book", "manage-staff", "manage-branches", "manage-categories"],
   accountant: ["edit-book"],
@@ -84,34 +95,88 @@ const GRANTS: Record<Role, Permission[]> = {
 };
 
 export const can = (user: User | null | undefined, permission: Permission) =>
-  !!user && user.active && GRANTS[user.role].includes(permission);
+  !!user && user.active && (user.permissions ?? GRANTS[user.role]).includes(permission);
 
 /* ── stores ────────────────────────────────────────────────────────────── */
 
-const users = persisted<User[]>("sonichoice.accounts.users.v1", seedUsers);
+const users = persisted<LocalUser[]>("sonichoice.accounts.users.v1", seedUsers);
 const branches = persisted<Branch[]>("sonichoice.accounts.branches.v1", () => SEED_BRANCHES);
-const session = persisted<Session>("sonichoice.accounts.session.v1", () => null);
 
 export const useUsers = users.use;
 export const useBranches = branches.use;
 
+/* ── the session ───────────────────────────────────────────────────────── */
+
+/* `undefined` until GET /me has answered, then the signed-in person or null.
+   `unreachable` is set when the server could not be asked at all, so the
+   shell can offer a retry instead of bouncing a signed-in clerk to sign-in. */
+let me: User | null | undefined = undefined;
+let unreachable = false;
+let loading: Promise<void> | null = null;
+const sessionListeners = new Set<() => void>();
+const emit = () => sessionListeners.forEach((fn) => fn());
+
+function setMe(next: User | null) {
+  me = next;
+  unreachable = false;
+  emit();
+}
+
+/** Asks the server who is signed in. Safe to call often; calls share. */
+export function refreshSession(): Promise<void> {
+  if (loading) return loading;
+  loading = api<User>("GET", "/me")
+    .then(setMe)
+    .catch((e) => {
+      if (e instanceof ApiError && (e.code === "unauthenticated" || e.code === "account_disabled"))
+        setMe(null);
+      else {
+        unreachable = true;
+        emit();
+      }
+    })
+    .finally(() => {
+      loading = null;
+    });
+  return loading;
+}
+
+/* Any call answered "signed out" (expired, switched off, password reset by
+   an admin) ends the session here too, and the shell sends them to sign in. */
+if (typeof window !== "undefined") onSignedOut(() => me && setMe(null));
+
+/* Back to a tab after a while: an admin may have changed their role. */
+function onVisible() {
+  if (document.visibilityState === "visible" && me) refreshSession();
+}
+
+function subscribeSession(fn: () => void) {
+  if (sessionListeners.size === 0) {
+    document.addEventListener("visibilitychange", onVisible);
+    if (me === undefined) refreshSession();
+  }
+  sessionListeners.add(fn);
+  return () => {
+    sessionListeners.delete(fn);
+    if (sessionListeners.size === 0) document.removeEventListener("visibilitychange", onVisible);
+  };
+}
+
 /**
- * `undefined` while the browser copy is still being read, `null` when nobody
- * is signed in — the shell waits on the first and sends the second to /login.
- * A session for an account that has since been switched off counts as signed out.
+ * `undefined` while the server is being asked, `null` when nobody is signed
+ * in — the shell waits on the first and sends the second to /login.
  */
 export function useCurrentUser(): User | null | undefined {
-  const s = session.useLoaded();
-  const all = users.use();
-  if (s === undefined) return undefined;
-  const user = s && all.find((u) => u.id === s.userId);
-  return user && user.active ? user : null;
+  return useSyncExternalStore(subscribeSession, () => me, () => undefined);
+}
+
+/** True when the server could not be reached to ask who is signed in. */
+export function useSessionUnreachable(): boolean {
+  return useSyncExternalStore(subscribeSession, () => unreachable, () => false);
 }
 
 function currentUser(): User | null {
-  const s = session.read();
-  const user = s && users.read().find((u) => u.id === s.userId);
-  return user && user.active ? user : null;
+  return me ?? null;
 }
 
 /** For the store: checked on every write, whatever the screen allowed. */
@@ -122,13 +187,13 @@ export const currentUserCan = (permission: Permission) => can(currentUser(), per
 const normalEmail = (email: string) => email.trim().toLowerCase();
 const looksLikeEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
-export function signIn(email: string, password: string): Result {
-  const user = users.read().find((u) => u.email === normalEmail(email));
-  if (!user || user.passwordHash !== hashPassword(password, user.salt))
-    return fail("That email and password don't match an account.");
-  if (!user.active)
-    return fail("This account has been switched off. Ask an admin to turn it back on.");
-  session.write({ userId: user.id, signedInAt: new Date().toISOString() });
+export async function signIn(email: string, password: string): Promise<Result> {
+  const result = await attempt<User>("POST", "/auth/login", {
+    email: normalEmail(email),
+    password,
+  });
+  if (!result.ok) return fail(result.error);
+  setMe(result.data);
   return OK;
 }
 
@@ -136,9 +201,13 @@ export function signIn(email: string, password: string): Result {
    ran out (another tab, a switched-off account) is sent back to where it was. */
 let deliberateSignOut = false;
 
-export function signOut() {
+export async function signOut() {
   deliberateSignOut = true;
-  session.write(null);
+  /* Signed out here whatever the server says: a dropped connection must not
+     leave someone stuck signed in on a shared office computer. The cookie
+     expires on its own if the call never arrived. */
+  await attempt("POST", "/auth/logout");
+  setMe(null);
 }
 
 /** True once after signOut(), so the shell knows not to remember the page. */
@@ -150,39 +219,42 @@ export function consumeDeliberateSignOut() {
 
 /* ── your own account ──────────────────────────────────────────────────── */
 
-export function updateProfile(changes: { name: string; email: string }): Result {
-  const me = currentUser();
-  if (!me) return fail("You are signed out.");
+/* The browser checks the obvious mistakes first so the answer is instant;
+   the server checks everything again and has the last word. */
+
+export async function updateProfile(changes: { name: string; email: string }): Promise<Result> {
+  if (!currentUser()) return fail("You are signed out.");
   const name = changes.name.trim();
   const email = normalEmail(changes.email);
   if (!name) return fail("Your name can't be empty.");
   if (!looksLikeEmail(email)) return fail("That doesn't look like an email address.");
-  if (users.read().some((u) => u.id !== me.id && u.email === email))
-    return fail("Another account already uses that email.");
-  patchUser(me.id, { name, email });
+  const result = await attempt<User>("PATCH", "/me", { name, email });
+  if (!result.ok) return fail(result.error);
+  /* PATCH /me answers without permissions; keep the ones we have. */
+  setMe({ ...me, ...result.data, permissions: result.data.permissions ?? me?.permissions });
   return OK;
 }
 
-export function changePassword(current: string, next: string): Result {
-  const me = currentUser();
-  if (!me) return fail("You are signed out.");
-  if (me.passwordHash !== hashPassword(current, me.salt))
-    return fail("Your current password isn't right.");
+/** Signs the person out of every other device too (the server does that). */
+export async function changePassword(current: string, next: string): Promise<Result> {
+  if (!currentUser()) return fail("You are signed out.");
   if (next.length < MIN_PASSWORD)
     return fail(`The new password needs at least ${MIN_PASSWORD} characters.`);
-  const salt = newSalt();
-  patchUser(me.id, { salt, passwordHash: hashPassword(next, salt) });
-  return OK;
+  const result = await attempt("POST", "/me/password", {
+    currentPassword: current,
+    newPassword: next,
+  });
+  return result.ok ? OK : fail(result.error);
 }
 
 /* ── staff (admins only) ───────────────────────────────────────────────── */
 
-function patchUser(id: string, changes: Partial<User>) {
+function patchUser(id: string, changes: Partial<LocalUser>) {
   users.write(users.read().map((u) => (u.id === id ? { ...u, ...changes } : u)));
 }
 
 /** The book must never be left with nobody able to manage it. */
-function leavesNoAdmin(id: string, after: Partial<User>): boolean {
+function leavesNoAdmin(id: string, after: Partial<LocalUser>): boolean {
   const next = users.read().map((u) => (u.id === id ? { ...u, ...after } : u));
   return !next.some((u) => u.active && u.role === "admin");
 }
@@ -322,9 +394,8 @@ export function branchesForMonth(
 export const branchShort = (all: Branch[], id: string) =>
   all.find((b) => b.id === id)?.short || id;
 
-/** Clears staff, branches and the session back to the demo seed. */
+/** Clears staff and branches back to the demo seed. */
 export function resetDirectory() {
   users.write(seedUsers());
   branches.write(SEED_BRANCHES);
-  session.write(null);
 }

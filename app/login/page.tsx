@@ -3,16 +3,16 @@
 /**
  * Sign in. The first screen anybody sees, and the only one outside the shell.
  *
- * While accounts live in the browser this is a demo of who-sees-what, not a
- * lock on the figures — see lib/directory.ts. The demo accounts panel at the
- * foot exists for showing the app to the accounting team and goes when there
- * is a real service.
+ * The accounts API checks the password and sets the session cookie. The
+ * demo accounts panel at the foot only appears when the server says it is a
+ * demo server (`demo` in /config), never on the real book.
  */
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, BookOpenCheck, Eye, EyeOff, Lock, Split } from "lucide-react";
-import { signIn, useCurrentUser } from "@/lib/directory";
+import { ArrowRight, BookOpenCheck, Eye, EyeOff, Loader2, Lock, Split } from "lucide-react";
+import { signIn, useCurrentUser, useSessionUnreachable } from "@/lib/directory";
+import { useConfig } from "@/lib/config";
 import { DEMO_PASSWORD, seedUsers } from "@/data/demo";
 import {
   Avatar,
@@ -52,7 +52,10 @@ const POINTS = [
 
 export default function LoginPage() {
   const user = useCurrentUser();
+  const unreachable = useSessionUnreachable();
+  const config = useConfig();
   const router = useRouter();
+  const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -63,15 +66,25 @@ export default function LoginPage() {
     if (user) router.replace(nextPath());
   }, [user, router]);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (!email.trim() || !password) {
       setError("Enter your email and password.");
       return;
     }
-    const result = signIn(email, password);
-    if (!result.ok) setError(result.error);
+    setBusy(true);
+    const result = await signIn(email, password);
+    /* On success the effect above moves on; the button stays busy until then. */
+    if (!result.ok) {
+      setError(result.error);
+      setBusy(false);
+    }
   };
+
+  /* Show the form once the server has said nobody is signed in — or could
+     not be asked, in which case signing in says so plainly. */
+  const showForm = user === null || (user === undefined && unreachable);
 
   const fill = (address: string) => {
     setEmail(address);
@@ -165,7 +178,7 @@ export default function LoginPage() {
             Use the email and password your admin set up for you.
           </p>
 
-          {user === null && (
+          {showForm && (
             <form onSubmit={submit} noValidate className="space-y-4">
               <Field label="Email">
                 <input
@@ -209,9 +222,23 @@ export default function LoginPage() {
 
               <FormMessage error={error} />
 
-              <button type="submit" className={`${PRIMARY} w-full h-12 text-[15px]`}>
-                Sign in
-                <ArrowRight className="w-4 h-4" />
+              <button
+                type="submit"
+                disabled={busy}
+                aria-busy={busy}
+                className={`${PRIMARY} w-full h-12 text-[15px]`}
+              >
+                {busy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Signing in…
+                  </>
+                ) : (
+                  <>
+                    Sign in
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
               </button>
 
               <p className="text-[12px] text-ink-muted text-center pt-1">
@@ -220,8 +247,8 @@ export default function LoginPage() {
             </form>
           )}
 
-          {/* DEMO ACCOUNTS — remove with the move to a real service */}
-          {user === null && (
+          {/* DEMO ACCOUNTS — only on a server that says it is a demo */}
+          {showForm && config?.demo && (
             <div className="mt-10 rounded-xl border border-dashed border-border-strong bg-surface-raised/60 p-3">
               <div className="px-1 pb-2 text-[11px] uppercase tracking-wider text-ink-subtle">
                 Demo build · try a role

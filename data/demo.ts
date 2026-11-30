@@ -17,7 +17,7 @@ import {
   monthKey,
   salaryKey,
 } from "@/lib/accounting";
-import type { Branch, Role, User } from "@/lib/directory";
+import type { Branch, LocalUser, Role } from "@/lib/directory";
 import { hashPassword } from "@/lib/password";
 
 /**
@@ -37,7 +37,7 @@ export const SEED_BRANCHES: Branch[] = [
  */
 export const DEMO_PASSWORD = "sonichoice123";
 
-export function seedUsers(): User[] {
+export function seedUsers(): LocalUser[] {
   const people: [string, string, string, Role][] = [
     ["u-admin", "Chinedu Okafor", "admin@sonichoicelogistics.com", "admin"],
     ["u-accounts", "Amaka Eze", "accounts@sonichoicelogistics.com", "accountant"],
