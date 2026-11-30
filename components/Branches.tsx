@@ -10,27 +10,18 @@
  */
 
 import { useState } from "react";
-import { Archive, ArchiveRestore, Pencil, Plus } from "lucide-react";
+import { Archive, ArchiveRestore, Loader2, Pencil, Plus } from "lucide-react";
+import { MONTH_NAMES, formatNaira } from "@/lib/accounting";
 import {
-  MONTH_NAMES,
-  branchMonth,
-  daybook,
-  formatNaira,
-  isBlank,
-  parseDateKey,
-} from "@/lib/accounting";
-import { useLedger } from "@/lib/store";
-import { useToday } from "@/lib/config";
-import {
-  Branch,
   addBranch,
-  can,
+  reloadBranches,
   renameBranch,
   setBranchActive,
-  useBranches,
-  useCurrentUser,
-} from "@/lib/directory";
+  useBranchesLoaded,
+} from "@/lib/store";
+import { Branch, can, useCurrentUser } from "@/lib/directory";
 import {
+  BookStatus,
   CARD,
   DANGER,
   Field,
@@ -50,10 +41,14 @@ function AddForm({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState("");
   const [short, setShort] = useState("");
   const [message, setMessage] = useState<Message>({});
+  const [busy, setBusy] = useState(false);
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = addBranch({ name, short });
+    if (busy) return;
+    setBusy(true);
+    const result = await addBranch({ name, short });
+    setBusy(false);
     if (result.ok) onDone();
     else setMessage({ error: result.error });
   };
@@ -92,9 +87,9 @@ function AddForm({ onDone }: { onDone: () => void }) {
         <button type="button" onClick={onDone} className={SECONDARY}>
           Cancel
         </button>
-        <button type="submit" className={PRIMARY}>
-          <Plus className="w-4 h-4" />
-          Add branch
+        <button type="submit" disabled={busy} aria-busy={busy} className={PRIMARY}>
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+          {busy ? "Adding…" : "Add branch"}
         </button>
       </div>
     </form>
@@ -102,29 +97,31 @@ function AddForm({ onDone }: { onDone: () => void }) {
 }
 
 function BranchCard({ branch, admin }: { branch: Branch; admin: boolean }) {
-  const ledger = useLedger();
   const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [name, setName] = useState(branch.name);
   const [short, setShort] = useState(branch.short);
   const [message, setMessage] = useState<Message>({});
 
-  /* This month so far, so an admin can see what a branch is doing before archiving it. */
-  const today = useToday();
-  const now = parseDateKey(today);
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const m = branchMonth(ledger, branch.id, year, month);
-  const due = daybook(ledger, branch.id, year, month).filter((r) => r.date <= today);
-  const done = due.filter((r) => !isBlank(r.entry)).length;
+  /* This month so far, worked out by the server, so an admin can see what a
+     branch is doing before archiving it. */
+  const summary = branch.summary;
+  const monthName = summary ? MONTH_NAMES[Number(summary.month.slice(5, 7)) - 1] : "This month";
 
-  const save = (e: React.FormEvent) => {
+  /** Every change to a branch goes through here: one at a time, errors shown. */
+  const run = async (change: () => Promise<{ ok: boolean; error?: string }>) => {
+    if (busy) return false;
+    setBusy(true);
+    const result = await change();
+    setBusy(false);
+    setMessage(result.ok ? {} : { error: result.error });
+    return result.ok;
+  };
+
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = renameBranch(branch.id, { name, short });
-    if (result.ok) {
-      setEditing(false);
-      setMessage({});
-    } else setMessage({ error: result.error });
+    if (await run(() => renameBranch(branch.id, { name, short }))) setEditing(false);
   };
 
   return (
@@ -157,8 +154,14 @@ function BranchCard({ branch, admin }: { branch: Branch; admin: boolean }) {
               >
                 Cancel
               </button>
-              <button type="submit" className={`${PRIMARY} flex-1`}>
-                Save
+              <button
+                type="submit"
+                disabled={busy}
+                aria-busy={busy}
+                className={`${PRIMARY} flex-1`}
+              >
+                {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                {busy ? "Saving…" : "Save"}
               </button>
             </div>
           </form>
@@ -184,16 +187,16 @@ function BranchCard({ branch, admin }: { branch: Branch; admin: boolean }) {
 
             <div className="mt-4 grid grid-cols-2 gap-3">
               <div>
-                <div className={LABEL}>{MONTH_NAMES[month]} revenue</div>
+                <div className={LABEL}>{monthName} revenue</div>
                 <div className={`${mono.className} text-[15px] text-ink`}>
-                  {formatNaira(m.revenue)}
+                  {summary ? formatNaira(summary.revenue) : "—"}
                 </div>
               </div>
               <div>
                 <div className={LABEL}>Days written up</div>
                 <div className={`${mono.className} text-[15px] text-ink`}>
-                  {done}
-                  <span className="text-ink-subtle"> / {due.length}</span>
+                  {summary ? summary.daysWrittenUp : "—"}
+                  {summary && <span className="text-ink-subtle"> / {summary.daysDue}</span>}
                 </div>
               </div>
             </div>
@@ -220,11 +223,11 @@ function BranchCard({ branch, admin }: { branch: Branch; admin: boolean }) {
               </button>
               {branch.active ? (
                 <button
+                  disabled={busy}
                   onClick={() => {
                     if (!confirmArchive) return setConfirmArchive(true);
-                    const result = setBranchActive(branch.id, false);
                     setConfirmArchive(false);
-                    if (!result.ok) setMessage({ error: result.error });
+                    run(() => setBranchActive(branch.id, false));
                   }}
                   onBlur={() => setConfirmArchive(false)}
                   className={
@@ -238,7 +241,8 @@ function BranchCard({ branch, admin }: { branch: Branch; admin: boolean }) {
                 </button>
               ) : (
                 <button
-                  onClick={() => setBranchActive(branch.id, true)}
+                  disabled={busy}
+                  onClick={() => run(() => setBranchActive(branch.id, true))}
                   className="h-10 px-3 rounded-lg text-[13px] text-ink-secondary hover:bg-surface flex items-center gap-1.5 transition cursor-pointer"
                 >
                   <ArchiveRestore className="w-3.5 h-3.5" />
@@ -259,7 +263,8 @@ function BranchCard({ branch, admin }: { branch: Branch; admin: boolean }) {
 }
 
 export default function Branches() {
-  const branches = useBranches();
+  const loaded = useBranchesLoaded();
+  const branches = loaded.data ?? [];
   const user = useCurrentUser();
   const admin = can(user, "manage-branches");
   const [adding, setAdding] = useState(false);
@@ -286,6 +291,10 @@ export default function Branches() {
       </PageTitle>
 
       {adding && <AddForm onDone={() => setAdding(false)} />}
+
+      {!loaded.data && (
+        <BookStatus state={loaded} onRetry={reloadBranches} loading="Loading branches…" />
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {open.map((b) => (

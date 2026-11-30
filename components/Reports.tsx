@@ -20,13 +20,22 @@ import {
   daybook,
   formatNaira,
   isBlank,
-  monthKey,
   weeksInMonth,
 } from "@/lib/accounting";
-import { useLedger } from "@/lib/store";
-import { DEMO_MONTH, DEMO_YEAR } from "@/data/demo";
-import { branchesForMonth, useBranches } from "@/lib/directory";
-import { BranchTabs, CARD, Figure, MonthNav, PageTitle, mono, syne } from "@/components/shared";
+import { reloadMonth, useBranches, useLedger, useMonthBook } from "@/lib/store";
+import { useToday } from "@/lib/config";
+import { branchesForMonth } from "@/lib/directory";
+import {
+  BookStatus,
+  BranchTabs,
+  CARD,
+  Figure,
+  MonthNav,
+  PageTitle,
+  mono,
+  syne,
+  useOpeningMonth,
+} from "@/components/shared";
 
 const csvCell = (value: string | number) => {
   const text = String(value);
@@ -47,9 +56,9 @@ function download(filename: string, csv: string) {
 }
 
 export default function Reports() {
-  const ledger = useLedger();
-  const [year, setYear] = useState(DEMO_YEAR);
-  const [month, setMonth] = useState(DEMO_MONTH);
+  const { year, month, go } = useOpeningMonth(useToday());
+  const book = useMonthBook(year, month);
+  const ledger = useLedger(year, month);
   const [branchId, setBranchId] = useState("all");
   const monthBranches = branchesForMonth(useBranches(), ledger, year, month);
 
@@ -130,10 +139,7 @@ export default function Reports() {
         <MonthNav
           year={year}
           month={month}
-          onChange={(y, m) => {
-            setYear(y);
-            setMonth(m);
-          }}
+          onChange={go}
         />
       </PageTitle>
 
@@ -146,69 +152,74 @@ export default function Reports() {
         />
       </div>
 
-      <div className={`${CARD} p-4 mb-4 grid grid-cols-2 tny:grid-cols-4 gap-4`}>
-        <Figure label="Revenue" value={formatNaira(totals.revenue)} />
-        <Figure label="Expenses" value={formatNaira(totals.total)} />
-        <Figure
-          label="Balance"
-          value={formatNaira(totals.balance)}
-          tone={totals.balance < 0 ? "bad" : "good"}
-        />
-        <Figure
-          label="Not recorded"
-          value={`${totals.missingDays} days`}
-          tone={totals.missingDays > 0 ? "amber" : "ink"}
-        />
-      </div>
-
-      {totals.missingDays > 0 && (
-        <div className="mb-4 flex gap-3 px-4 py-3 rounded-xl bg-amber-muted border border-amber-border">
-          <AlertTriangle className="w-4 h-4 text-amber-hover shrink-0 mt-0.5" />
-          <div className="text-[12px] text-ink-secondary">
-            {totals.missingDays} working{" "}
-            {totals.missingDays === 1 ? "day has" : "days have"} nothing against{" "}
-            {totals.missingDays === 1 ? "it" : "them"}. They go out as zeroes
-            with a <span className={mono.className}>Recorded: no</span> column,
-            so whoever reads the file can tell a quiet day from a missing one.
+      {!book.data ? (
+        <BookStatus state={book} onRetry={() => reloadMonth(year, month)} />
+      ) : (
+        <>
+          <div className={`${CARD} p-4 mb-4 grid grid-cols-2 tny:grid-cols-4 gap-4`}>
+            <Figure label="Revenue" value={formatNaira(totals.revenue)} />
+            <Figure label="Expenses" value={formatNaira(totals.total)} />
+            <Figure
+              label="Balance"
+              value={formatNaira(totals.balance)}
+              tone={totals.balance < 0 ? "bad" : "good"}
+            />
+            <Figure
+              label="Not recorded"
+              value={`${totals.missingDays} days`}
+              tone={totals.missingDays > 0 ? "amber" : "ink"}
+            />
           </div>
-        </div>
-      )}
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        {[
-          {
-            title: "Day book",
-            body: "Every working day with revenue, expenses and balance. One row per branch per day.",
-            onClick: exportDayBook,
-          },
-          {
-            title: "Monthly sheet",
-            body: "Each category across the month's week blocks, with salary and revenue on the end.",
-            onClick: exportMonthly,
-          },
-        ].map((card) => (
-          <div key={card.title} className={`${CARD} p-4 flex flex-col`}>
-            <FileSpreadsheet className="w-5 h-5 text-amber mb-3" />
-            <div className={`${syne.className} text-sm font-bold text-ink mb-1`}>
-              {card.title}
+          {totals.missingDays > 0 && (
+            <div className="mb-4 flex gap-3 px-4 py-3 rounded-xl bg-amber-muted border border-amber-border">
+              <AlertTriangle className="w-4 h-4 text-amber-hover shrink-0 mt-0.5" />
+              <div className="text-[12px] text-ink-secondary">
+                {totals.missingDays} working{" "}
+                {totals.missingDays === 1 ? "day has" : "days have"} nothing against{" "}
+                {totals.missingDays === 1 ? "it" : "them"}. They go out as zeroes
+                with a <span className={mono.className}>Recorded: no</span> column,
+                so whoever reads the file can tell a quiet day from a missing one.
+              </div>
             </div>
-            <p className="text-[12px] text-ink-muted flex-1">{card.body}</p>
-            <button
-              onClick={card.onClick}
-              className={`${syne.className} mt-4 h-10 rounded-lg border border-border text-sm font-bold text-ink flex items-center justify-center gap-2 hover:bg-surface cursor-pointer`}
-            >
-              <Download className="w-4 h-4" />
-              Download CSV
-            </button>
-          </div>
-        ))}
-      </div>
+          )}
 
-      <div className="mt-4 px-4 py-3 rounded-xl border border-border bg-surface-raised text-[12px] text-ink-muted">
-        Coming when this is a real service: a signed-off month that can no
-        longer be edited, PDF for printing, and sending the file straight to
-        whoever needs it ({monthKey(year, month)}).
-      </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              {
+                title: "Day book",
+                body: "Every working day with revenue, expenses and balance. One row per branch per day.",
+                onClick: exportDayBook,
+              },
+              {
+                title: "Monthly sheet",
+                body: "Each category across the month's week blocks, with salary and revenue on the end.",
+                onClick: exportMonthly,
+              },
+            ].map((card) => (
+              <div key={card.title} className={`${CARD} p-4 flex flex-col`}>
+                <FileSpreadsheet className="w-5 h-5 text-amber mb-3" />
+                <div className={`${syne.className} text-sm font-bold text-ink mb-1`}>
+                  {card.title}
+                </div>
+                <p className="text-[12px] text-ink-muted flex-1">{card.body}</p>
+                <button
+                  onClick={card.onClick}
+                  className={`${syne.className} mt-4 h-10 rounded-lg border border-border text-sm font-bold text-ink flex items-center justify-center gap-2 hover:bg-surface cursor-pointer`}
+                >
+                  <Download className="w-4 h-4" />
+                  Download CSV
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 px-4 py-3 rounded-xl border border-border bg-surface-raised text-[12px] text-ink-muted">
+            Still to come: PDF for printing, and sending the file straight to
+            whoever needs it.
+          </div>
+        </>
+      )}
     </div>
   );
 }

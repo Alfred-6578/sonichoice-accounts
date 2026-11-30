@@ -1,17 +1,15 @@
 /**
  * Who can sign in, what they may do, and which branches exist.
  *
- * Signing in, signing out and "who am I" go to the accounts API: the session
- * is an HttpOnly cookie the server sets, and the permissions come from the
- * server too. Staff, profile edits and branches still live in the browser
- * until their phases of the move land; every change goes through the
- * functions here, so swapping each one over touches this file and nothing
- * above it.
+ * Signing in, signing out, "who am I" and your own profile go to the
+ * accounts API: the session is an HttpOnly cookie the server sets, and the
+ * permissions come from the server too. The staff list still lives in the
+ * browser until it moves over (phase 5).
  *
- * Branches used to be a fixed list. They are data now, with one rule that
- * matters: a branch's id never changes once created, because every entry and
- * salary in the book is filed under it. Renaming changes the label only, and a
- * branch is archived rather than deleted so its months still add up.
+ * Branches are data, read and changed through lib/store.ts. One rule matters:
+ * a branch's id never changes once created, because every entry and salary in
+ * the book is filed under it. Renaming changes the label only, and a branch is
+ * archived rather than deleted so its months still add up.
  */
 
 "use client";
@@ -21,7 +19,7 @@ import { Ledger, monthKey, salaryKey, workingDays, entryKey } from "./accounting
 import { MIN_PASSWORD, hashPassword, newSalt } from "./password";
 import { persisted } from "./persist";
 import { ApiError, api, attempt, onSignedOut } from "./api";
-import { SEED_BRANCHES, seedUsers } from "@/data/demo";
+import { seedUsers } from "@/data/demo";
 
 /* ── types ─────────────────────────────────────────────────────────────── */
 
@@ -56,6 +54,8 @@ export type Branch = {
   short: string;
   /** Archived branches leave Enter day but stay in the months they have figures for. */
   active: boolean;
+  /** This month so far, for the Branches screen. */
+  summary?: { month: string; revenue: number; daysWrittenUp: number; daysDue: number };
 };
 
 export type Result = { ok: true } | { ok: false; error: string };
@@ -100,10 +100,8 @@ export const can = (user: User | null | undefined, permission: Permission) =>
 /* ── stores ────────────────────────────────────────────────────────────── */
 
 const users = persisted<LocalUser[]>("sonichoice.accounts.users.v1", seedUsers);
-const branches = persisted<Branch[]>("sonichoice.accounts.branches.v1", () => SEED_BRANCHES);
 
 export const useUsers = users.use;
-export const useBranches = branches.use;
 
 /* ── the session ───────────────────────────────────────────────────────── */
 
@@ -116,9 +114,18 @@ let loading: Promise<void> | null = null;
 const sessionListeners = new Set<() => void>();
 const emit = () => sessionListeners.forEach((fn) => fn());
 
+const endListeners = new Set<() => void>();
+
+/** Called whenever a session ends, so the store can drop the book it holds. */
+export function onSessionEnd(fn: () => void) {
+  endListeners.add(fn);
+}
+
 function setMe(next: User | null) {
+  const ended = me && !next;
   me = next;
   unreachable = false;
+  if (ended) endListeners.forEach((fn) => fn());
   emit();
 }
 
@@ -325,48 +332,6 @@ export function resetPassword(id: string, password: string): Result {
   return OK;
 }
 
-/* ── branches (admins only) ────────────────────────────────────────────── */
-
-const slug = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || "branch";
-
-export function addBranch(input: { name: string; short: string }): Result {
-  if (!can(currentUser(), "manage-branches")) return fail("Only an admin can add branches.");
-  const name = input.name.trim();
-  const short = input.short.trim() || name;
-  if (!name) return fail("Give the branch a name.");
-  const all = branches.read();
-  if (all.some((b) => b.name.toLowerCase() === name.toLowerCase()))
-    return fail("There is already a branch by that name.");
-
-  let id = slug(short);
-  for (let n = 2; all.some((b) => b.id === id); n++) id = `${slug(short)}-${n}`;
-  branches.write([...all, { id, name, short, active: true }]);
-  return OK;
-}
-
-export function renameBranch(id: string, input: { name: string; short: string }): Result {
-  if (!can(currentUser(), "manage-branches")) return fail("Only an admin can rename branches.");
-  const name = input.name.trim();
-  const short = input.short.trim();
-  if (!name || !short) return fail("Both names are needed.");
-  if (branches.read().some((b) => b.id !== id && b.name.toLowerCase() === name.toLowerCase()))
-    return fail("There is already a branch by that name.");
-  branches.write(branches.read().map((b) => (b.id === id ? { ...b, name, short } : b)));
-  return OK;
-}
-
-export function setBranchActive(id: string, active: boolean): Result {
-  if (!can(currentUser(), "manage-branches")) return fail("Only an admin can archive branches.");
-  const next = branches.read().map((b) => (b.id === id ? { ...b, active } : b));
-  if (!next.some((b) => b.active)) return fail("At least one branch has to stay open.");
-  branches.write(next);
-  return OK;
-}
-
 /* ── branches in the books ─────────────────────────────────────────────── */
 
 /** Whether a branch has anything written against it in a month. */
@@ -394,8 +359,4 @@ export function branchesForMonth(
 export const branchShort = (all: Branch[], id: string) =>
   all.find((b) => b.id === id)?.short || id;
 
-/** Clears staff and branches back to the demo seed. */
-export function resetDirectory() {
-  users.write(seedUsers());
-  branches.write(SEED_BRANCHES);
-}
+

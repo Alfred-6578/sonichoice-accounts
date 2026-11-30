@@ -25,11 +25,11 @@ import {
   parseAmount,
   weeksInMonth,
 } from "@/lib/accounting";
-import { saveSalary, useLedger } from "@/lib/store";
+import { reloadMonth, saveSalary, useBranches, useLedger, useMonthBook } from "@/lib/store";
 import { useToday } from "@/lib/config";
-import { DEMO_MONTH, DEMO_YEAR } from "@/data/demo";
-import { Branch, branchesForMonth, can, useBranches, useCurrentUser } from "@/lib/directory";
+import { Branch, branchesForMonth, can, useCurrentUser } from "@/lib/directory";
 import {
+  BookStatus,
   BranchTabs,
   CARD,
   Figure,
@@ -38,6 +38,7 @@ import {
   mono,
   sentenceDate,
   syne,
+  useOpeningMonth,
 } from "@/components/shared";
 
 const Cell = ({ value, strong }: { value: number; strong?: boolean }) => (
@@ -52,7 +53,7 @@ const Cell = ({ value, strong }: { value: number; strong?: boolean }) => (
 
 /** One branch: categories against the month's week blocks. */
 function ByWeek({ branchId, year, month }: { branchId: string; year: number; month: number }) {
-  const ledger = useLedger();
+  const ledger = useLedger(year, month);
   const weeks = weeksInMonth(year, month);
   const table = categoryByWeek(ledger, branchId, year, month);
   const cats = categoriesForMonth(ledger, year, month);
@@ -163,7 +164,7 @@ function ByBranch({
   month: number;
   branches: Branch[];
 }) {
-  const ledger = useLedger();
+  const ledger = useLedger(year, month);
   const tables = branches.map((b) => ({
     branch: b,
     table: categoryByWeek(ledger, b.id, year, month),
@@ -243,6 +244,59 @@ function ByBranch({
   );
 }
 
+/**
+ * One branch's salary. Saves when the box is left, and says so — on paper
+ * the figure is just written; here it has to reach the server.
+ */
+function SalaryInput({
+  month,
+  branch,
+  saved,
+  readOnly,
+}: {
+  month: string;
+  branch: Branch;
+  saved: number;
+  readOnly: boolean;
+}) {
+  const [state, setState] = useState<
+    { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; error: string }
+  >({ kind: "idle" });
+
+  const save = async (input: HTMLInputElement) => {
+    const amount = parseAmount(input.value);
+    input.value = amount ? String(amount) : "";
+    if (amount === saved) return;
+    setState({ kind: "saving" });
+    const result = await saveSalary(month, branch.id, amount);
+    setState(result.ok ? { kind: "saved" } : { kind: "error", error: result.error });
+  };
+
+  return (
+    <>
+      <input
+        inputMode="numeric"
+        aria-label={`${branch.short} salary`}
+        aria-invalid={state.kind === "error"}
+        defaultValue={saved || ""}
+        disabled={readOnly || state.kind === "saving"}
+        onFocus={() => state.kind !== "error" && setState({ kind: "idle" })}
+        onBlur={(e) => save(e.currentTarget)}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+        placeholder={readOnly ? "" : "0"}
+        className={`${mono.className} w-[150px] h-11 pl-7 pr-3 text-base text-right rounded-lg border bg-surface-raised outline-none focus:border-amber disabled:bg-surface disabled:text-ink-muted disabled:cursor-not-allowed ${
+          state.kind === "error" ? "border-cancelled-border" : "border-border"
+        }`}
+      />
+      <div aria-live="polite" className="absolute right-0 top-full mt-0.5 text-[11px] whitespace-nowrap">
+        {state.kind === "saving" && <span className="text-ink-subtle">Saving…</span>}
+        {state.kind === "saved" && <span className="text-delivered">Saved</span>}
+        {state.kind === "error" && <span className="text-cancelled">{state.error}</span>}
+      </div>
+    </>
+  );
+}
+
 /** Salary, typed once a month per branch, as the bottom of the paper sheet has it. */
 function SalaryRow({
   year,
@@ -253,7 +307,7 @@ function SalaryRow({
   month: number;
   branches: Branch[];
 }) {
-  const ledger = useLedger();
+  const ledger = useLedger(year, month);
   const user = useCurrentUser();
   const key = monthKey(year, month);
   const firstDay = dateKey(year, month, 1);
@@ -279,7 +333,7 @@ function SalaryRow({
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className="space-y-5">
         {branches.map((b) => (
           <div key={`${key}|${b.id}`} className="flex items-center gap-3">
             <div className="flex-1 text-sm text-ink">{b.short}</div>
@@ -289,14 +343,11 @@ function SalaryRow({
               >
                 ₦
               </span>
-              <input
-                inputMode="numeric"
-                aria-label={`${b.short} salary`}
-                defaultValue={ledger.salaries[`${key}|${b.id}`] || ""}
-                disabled={readOnly}
-                onBlur={(e) => saveSalary(key, b.id, parseAmount(e.target.value))}
-                placeholder={readOnly ? "" : "0"}
-                className={`${mono.className} w-[150px] h-11 pl-7 pr-3 text-base text-right rounded-lg border border-border bg-surface-raised outline-none focus:border-amber disabled:bg-surface disabled:text-ink-muted disabled:cursor-not-allowed`}
+              <SalaryInput
+                month={key}
+                branch={b}
+                saved={ledger.salaries[`${key}|${b.id}`] || 0}
+                readOnly={readOnly}
               />
             </div>
           </div>
@@ -307,9 +358,9 @@ function SalaryRow({
 }
 
 export default function MonthlySummary() {
-  const ledger = useLedger();
-  const [year, setYear] = useState(DEMO_YEAR);
-  const [month, setMonth] = useState(DEMO_MONTH);
+  const { year, month, go } = useOpeningMonth(useToday());
+  const book = useMonthBook(year, month);
+  const ledger = useLedger(year, month);
   const branches = branchesForMonth(useBranches(), ledger, year, month);
   const [picked, setBranchId] = useState<string>("all");
   const branchId = branches.some((b) => b.id === picked) ? picked : "all";
@@ -334,10 +385,7 @@ export default function MonthlySummary() {
         <MonthNav
           year={year}
           month={month}
-          onChange={(y, m) => {
-            setYear(y);
-            setMonth(m);
-          }}
+          onChange={go}
         />
         <div className="flex-1 min-w-0">
           <BranchTabs
@@ -349,40 +397,46 @@ export default function MonthlySummary() {
         </div>
       </div>
 
-      <div className={`${CARD} p-4 mb-4 grid grid-cols-2 tny:grid-cols-4 gap-4`}>
-        <Figure label="Revenue" value={formatNaira(sum.revenue)} />
-        <Figure
-          label="Running costs"
-          value={formatNaira(sum.operating)}
-          hint="Loan and withdrawals left out"
-        />
-        <Figure label="Salary" value={formatNaira(sum.salary)} />
-        <Figure
-          label="After costs"
-          value={formatNaira(profit)}
-          tone={profit < 0 ? "bad" : "good"}
-          hint="Revenue less costs and salary"
-        />
-      </div>
-
-      {branchId === "all" ? (
-        <ByBranch year={year} month={month} branches={branches} />
+      {!book.data ? (
+        <BookStatus state={book} onRetry={() => reloadMonth(year, month)} />
       ) : (
-        <ByWeek branchId={branchId} year={year} month={month} />
-      )}
+        <>
+          <div className={`${CARD} p-4 mb-4 grid grid-cols-2 tny:grid-cols-4 gap-4`}>
+            <Figure label="Revenue" value={formatNaira(sum.revenue)} />
+            <Figure
+              label="Running costs"
+              value={formatNaira(sum.operating)}
+              hint="Loan and withdrawals left out"
+            />
+            <Figure label="Salary" value={formatNaira(sum.salary)} />
+            <Figure
+              label="After costs"
+              value={formatNaira(profit)}
+              tone={profit < 0 ? "bad" : "good"}
+              hint="Revenue less costs and salary"
+            />
+          </div>
 
-      <SalaryRow year={year} month={month} branches={shown} />
+          {branchId === "all" ? (
+            <ByBranch year={year} month={month} branches={branches} />
+          ) : (
+            <ByWeek branchId={branchId} year={year} month={month} />
+          )}
 
-      {sum.cashMovement > 0 && (
-        <div className="mt-4 px-4 py-3 rounded-xl bg-amber-muted border border-amber-border text-[12px] text-ink-secondary">
-          <span className="font-semibold">
-            {formatNaira(sum.cashMovement)}
-          </span>{" "}
-          of this month&apos;s book is loan and withdrawals. The paper form adds
-          it to expenses, which makes the branch look like it spent more than it
-          did — it is left out of &quot;running costs&quot; above and shown on
-          its own line in the table.
-        </div>
+          <SalaryRow year={year} month={month} branches={shown} />
+
+          {sum.cashMovement > 0 && (
+            <div className="mt-4 px-4 py-3 rounded-xl bg-amber-muted border border-amber-border text-[12px] text-ink-secondary">
+              <span className="font-semibold">
+                {formatNaira(sum.cashMovement)}
+              </span>{" "}
+              of this month&apos;s book is loan and withdrawals. The paper form adds
+              it to expenses, which makes the branch look like it spent more than it
+              did — it is left out of &quot;running costs&quot; above and shown on
+              its own line in the table.
+            </div>
+          )}
+        </>
       )}
     </div>
   );

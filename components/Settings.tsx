@@ -21,20 +21,22 @@ import {
   ChevronDown,
   CircleAlert,
   Link2,
+  Loader2,
   Plus,
-  RotateCcw,
 } from "lucide-react";
 import { Category, CategoryKind, cashMovementLines, expenseLines } from "@/lib/accounting";
 import {
   addCategory,
   moveCategory,
-  resetLedger,
+  reloadCategories,
   setCategoryArchived,
   updateCategory,
-  useLedger,
+  useBranches,
+  useCategories,
 } from "@/lib/store";
-import { can, resetDirectory, useBranches, useCurrentUser } from "@/lib/directory";
+import { can, useCurrentUser } from "@/lib/directory";
 import {
+  BookStatus,
   CARD,
   Field,
   FormMessage,
@@ -149,10 +151,14 @@ function AddLine({ onDone }: { onDone: () => void }) {
     requiresNote: false,
   });
   const [message, setMessage] = useState<Message>({});
+  const [busy, setBusy] = useState(false);
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = addCategory({ ...fields, kind });
+    if (busy) return;
+    setBusy(true);
+    const result = await addCategory({ ...fields, kind });
+    setBusy(false);
     if (result.ok) onDone();
     else setMessage({ error: result.error });
   };
@@ -210,9 +216,9 @@ function AddLine({ onDone }: { onDone: () => void }) {
         <button type="button" onClick={onDone} className={SECONDARY}>
           Cancel
         </button>
-        <button type="submit" className={PRIMARY}>
-          <Plus className="w-4 h-4" />
-          Add line
+        <button type="submit" disabled={busy} aria-busy={busy} className={PRIMARY}>
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+          {busy ? "Adding…" : "Add line"}
         </button>
       </div>
     </form>
@@ -244,6 +250,19 @@ function LineRow({
     requiresNote: !!category.requiresNote,
   });
   const [message, setMessage] = useState<Message>({});
+  const [busy, setBusy] = useState(false);
+
+  /** One change at a time; the server's sentence if it says no. */
+  const run = async (
+    change: () => Promise<{ ok: boolean; error?: string }>,
+    success?: string
+  ) => {
+    if (busy) return;
+    setBusy(true);
+    const result = await change();
+    setBusy(false);
+    setMessage(result.ok ? (success ? { success } : {}) : { error: result.error });
+  };
 
   const changed =
     fields.label.trim() !== category.label ||
@@ -295,19 +314,24 @@ function LineRow({
                 Archived: off Enter day, still shown in months with figures on it.
               </p>
               <button
-                onClick={() => setCategoryArchived(category.id, false)}
+                disabled={busy}
+                onClick={() => run(() => setCategoryArchived(category.id, false))}
                 className={SECONDARY}
               >
                 <ArchiveRestore className="w-4 h-4" />
                 Reopen line
               </button>
+              {message.error && (
+                <div className="w-full">
+                  <FormMessage error={message.error} />
+                </div>
+              )}
             </div>
           ) : (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const result = updateCategory(category.id, fields);
-                setMessage(result.ok ? { success: "Saved — relabelled everywhere." } : { error: result.error });
+                run(() => updateCategory(category.id, fields), "Saved — relabelled everywhere.");
               }}
             >
               <LineFields
@@ -320,27 +344,27 @@ function LineRow({
               <div className="mt-4 flex flex-wrap items-center gap-1">
                 <button
                   type="button"
-                  disabled={first}
-                  onClick={() => moveCategory(category.id, -1)}
+                  disabled={first || busy}
+                  onClick={() => run(() => moveCategory(category.id, -1))}
                   className={ICON_BUTTON}
                 >
                   <ArrowUp className="w-3.5 h-3.5" /> Up
                 </button>
                 <button
                   type="button"
-                  disabled={last}
-                  onClick={() => moveCategory(category.id, 1)}
+                  disabled={last || busy}
+                  onClick={() => run(() => moveCategory(category.id, 1))}
                   className={ICON_BUTTON}
                 >
                   <ArrowDown className="w-3.5 h-3.5" /> Down
                 </button>
                 <button
                   type="button"
+                  disabled={busy}
                   onClick={() => {
                     if (!confirmArchive) return setConfirmArchive(true);
-                    const result = setCategoryArchived(category.id, true);
                     setConfirmArchive(false);
-                    if (!result.ok) setMessage({ error: result.error });
+                    run(() => setCategoryArchived(category.id, true));
                   }}
                   onBlur={() => setConfirmArchive(false)}
                   className={`${ICON_BUTTON} ${
@@ -351,8 +375,14 @@ function LineRow({
                   {confirmArchive ? "Tap again to archive" : "Archive"}
                 </button>
                 <span className="flex-1" />
-                <button type="submit" disabled={!changed} className={PRIMARY}>
-                  Save line
+                <button
+                  type="submit"
+                  disabled={!changed || busy}
+                  aria-busy={busy}
+                  className={PRIMARY}
+                >
+                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {busy ? "Saving…" : "Save line"}
                 </button>
               </div>
               {(message.error || message.success) && (
@@ -407,18 +437,17 @@ function LineCard({
 }
 
 export default function Settings() {
-  const [confirmReset, setConfirmReset] = useState(false);
-  const [confirmPeople, setConfirmPeople] = useState(false);
   const user = useCurrentUser();
   const branches = useBranches();
   const admin = can(user, "manage-branches");
   const catAdmin = can(user, "manage-categories");
-  const ledger = useLedger();
+  const lines = useCategories();
+  const all = lines.data ?? [];
   const [adding, setAdding] = useState(false);
-  const open = ledger.categories.filter((c) => !c.archived);
+  const open = all.filter((c) => !c.archived);
   const expenses = expenseLines(open);
   const movements = cashMovementLines(open);
-  const archived = ledger.categories.filter((c) => c.archived);
+  const archived = all.filter((c) => c.archived);
 
   return (
     <div>
@@ -440,14 +469,22 @@ export default function Settings() {
 
       {adding && <AddLine onDone={() => setAdding(false)} />}
 
-      <LineCard title="Expenses" lines={expenses} startAt={1} admin={catAdmin} />
-      <LineCard
-        title="Cash movements"
-        explain="On the paper form these sit with the expenses. They count in the day's total, but not in running costs — the money was lent or taken out, not spent."
-        lines={movements}
-        startAt={expenses.length + 1}
-        admin={catAdmin}
-      />
+      {!lines.data ? (
+        <div className="mb-4">
+          <BookStatus state={lines} onRetry={reloadCategories} loading="Loading the lines…" />
+        </div>
+      ) : (
+        <LineCard title="Expenses" lines={expenses} startAt={1} admin={catAdmin} />
+      )}
+      {lines.data && (
+        <LineCard
+          title="Cash movements"
+          explain="On the paper form these sit with the expenses. They count in the day's total, but not in running costs — the money was lent or taken out, not spent."
+          lines={movements}
+          startAt={expenses.length + 1}
+          admin={catAdmin}
+        />
+      )}
 
       {archived.length > 0 && (
         <div className={`${CARD} mb-4`}>
@@ -506,52 +543,6 @@ export default function Settings() {
         </Link>
       </div>
 
-      {admin && (
-      <div className={`${CARD} p-4`}>
-        <div className={`${syne.className} text-sm font-bold text-ink mb-1`}>
-          Demo data
-        </div>
-        <p className="text-[12px] text-ink-muted mb-3">
-          Figures live in this browser while there is no accounting service to
-          hold them. November 2026 is filled to the 21st with sample numbers.
-        </p>
-        <button
-          onClick={() => {
-            if (confirmReset) {
-              resetLedger();
-              setConfirmReset(false);
-            } else setConfirmReset(true);
-          }}
-          onBlur={() => setConfirmReset(false)}
-          className={`${syne.className} h-10 px-4 rounded-lg border text-sm font-bold flex items-center gap-2 cursor-pointer ${
-            confirmReset
-              ? "border-cancelled-border bg-cancelled-bg text-cancelled"
-              : "border-border text-ink hover:bg-surface"
-          }`}
-        >
-          <RotateCcw className="w-4 h-4" />
-          {confirmReset ? "Tap again — this clears what you typed" : "Reset to the sample month"}
-        </button>
-
-        <button
-          onClick={() => {
-            if (confirmPeople) resetDirectory();
-            else setConfirmPeople(true);
-          }}
-          onBlur={() => setConfirmPeople(false)}
-          className={`${syne.className} mt-2 h-10 px-4 rounded-lg border text-sm font-bold flex items-center gap-2 cursor-pointer ${
-            confirmPeople
-              ? "border-cancelled-border bg-cancelled-bg text-cancelled"
-              : "border-border text-ink hover:bg-surface"
-          }`}
-        >
-          <RotateCcw className="w-4 h-4" />
-          {confirmPeople
-            ? "Tap again — this signs everyone out"
-            : "Reset staff and branches to the demo set"}
-        </button>
-      </div>
-      )}
     </div>
   );
 }
