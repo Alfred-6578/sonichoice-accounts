@@ -9,8 +9,8 @@
  * on the paper sheet too.
  */
 
-import { useState } from "react";
-import { Lock } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Loader2, Lock } from "lucide-react";
 import {
   branchMonth,
   cashMovementLines,
@@ -35,6 +35,8 @@ import {
   Figure,
   LABEL,
   MonthNav,
+  PRIMARY,
+  SECONDARY,
   mono,
   sentenceDate,
   syne,
@@ -244,60 +246,15 @@ function ByBranch({
   );
 }
 
+const naira = new Intl.NumberFormat("en-NG", { maximumFractionDigits: 0 });
+/** 450000 -> "450,000"; nothing for zero, so an empty salary stays blank. */
+const asText = (n: number) => (n > 0 ? naira.format(n) : "");
+
 /**
- * One branch's salary. Saves when the box is left, and says so — on paper
- * the figure is just written; here it has to reach the server.
+ * Salary, typed once a month per branch, as the bottom of the paper sheet has
+ * it. Saved with a button rather than on leaving the box: a figure that
+ * quietly saves (or quietly doesn't) is the wrong surprise in a book of money.
  */
-function SalaryInput({
-  month,
-  branch,
-  saved,
-  readOnly,
-}: {
-  month: string;
-  branch: Branch;
-  saved: number;
-  readOnly: boolean;
-}) {
-  const [state, setState] = useState<
-    { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; error: string }
-  >({ kind: "idle" });
-
-  const save = async (input: HTMLInputElement) => {
-    const amount = parseAmount(input.value);
-    input.value = amount ? String(amount) : "";
-    if (amount === saved) return;
-    setState({ kind: "saving" });
-    const result = await saveSalary(month, branch.id, amount);
-    setState(result.ok ? { kind: "saved" } : { kind: "error", error: result.error });
-  };
-
-  return (
-    <>
-      <input
-        inputMode="numeric"
-        aria-label={`${branch.short} salary`}
-        aria-invalid={state.kind === "error"}
-        defaultValue={saved || ""}
-        disabled={readOnly || state.kind === "saving"}
-        onFocus={() => state.kind !== "error" && setState({ kind: "idle" })}
-        onBlur={(e) => save(e.currentTarget)}
-        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-        placeholder={readOnly ? "" : "0"}
-        className={`${mono.className} w-[150px] h-11 pl-7 pr-3 text-base text-right rounded-lg border bg-surface-raised outline-none focus:border-amber disabled:bg-surface disabled:text-ink-muted disabled:cursor-not-allowed ${
-          state.kind === "error" ? "border-cancelled-border" : "border-border"
-        }`}
-      />
-      <div aria-live="polite" className="absolute right-0 top-full mt-0.5 text-[11px] whitespace-nowrap">
-        {state.kind === "saving" && <span className="text-ink-subtle">Saving…</span>}
-        {state.kind === "saved" && <span className="text-delivered">Saved</span>}
-        {state.kind === "error" && <span className="text-cancelled">{state.error}</span>}
-      </div>
-    </>
-  );
-}
-
-/** Salary, typed once a month per branch, as the bottom of the paper sheet has it. */
 function SalaryRow({
   year,
   month,
@@ -314,6 +271,65 @@ function SalaryRow({
   const today = useToday();
   const locked = isLocked(firstDay, today);
   const readOnly = locked || !can(user, "edit-book");
+  const savedOf = (id: string) => ledger.salaries[`${key}|${id}`] || 0;
+
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+
+  /* Load the saved figures when the month or a saved figure changes (a save
+     here, or another clerk's arriving on refresh) — the render-time pattern
+     from DailyEntry. A box someone has typed into keeps what they typed. */
+  const stamp = `${key}|${branches.map((b) => `${b.id}:${savedOf(b.id)}`).join(",")}`;
+  const [loaded, setLoaded] = useState<{ stamp: string; base: Record<string, number> }>({
+    stamp: "",
+    base: {},
+  });
+  if (loaded.stamp !== stamp) {
+    const monthChanged = !loaded.stamp.startsWith(`${key}|`);
+    setDraft(
+      Object.fromEntries(
+        branches.map((b) => {
+          const typed = draft[b.id];
+          const untouched =
+            monthChanged || typed === undefined || parseAmount(typed) === (loaded.base[b.id] ?? 0);
+          return [b.id, untouched ? asText(savedOf(b.id)) : typed];
+        })
+      )
+    );
+    setLoaded({ stamp, base: Object.fromEntries(branches.map((b) => [b.id, savedOf(b.id)])) });
+    if (monthChanged) {
+      setErrors({});
+      setJustSaved(false);
+    }
+  }
+
+  const changed = branches.filter((b) => parseAmount(draft[b.id] ?? "") !== savedOf(b.id));
+  const dirty = !readOnly && changed.length > 0;
+
+  /* Leaving the page with a salary typed but not saved asks the browser to warn. */
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const save = async () => {
+    if (!dirty || saving) return;
+    setSaving(true);
+    setErrors({});
+    const results = await Promise.all(
+      changed.map(async (b) => [b.id, await saveSalary(key, b.id, parseAmount(draft[b.id] ?? ""))] as const)
+    );
+    setSaving(false);
+    const failed = Object.fromEntries(
+      results.flatMap(([id, r]) => (r.ok ? [] : [[id, r.error] as const]))
+    );
+    setErrors(failed);
+    setJustSaved(Object.keys(failed).length === 0);
+  };
 
   return (
     <div className={`${CARD} p-4 mt-4`}>
@@ -333,26 +349,101 @@ function SalaryRow({
         </div>
       )}
 
-      <div className="space-y-5">
-        {branches.map((b) => (
-          <div key={`${key}|${b.id}`} className="flex items-center gap-3">
-            <div className="flex-1 text-sm text-ink">{b.short}</div>
-            <div className="relative">
-              <span
-                className={`${mono.className} absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-subtle`}
-              >
-                ₦
-              </span>
-              <SalaryInput
-                month={key}
-                branch={b}
-                saved={ledger.salaries[`${key}|${b.id}`] || 0}
-                readOnly={readOnly}
-              />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <div className="divide-y divide-border">
+          {branches.map((b) => {
+            const error = errors[b.id];
+            const rowChanged = changed.includes(b);
+            return (
+              <div key={`${key}|${b.id}`} className="py-2.5 first:pt-0">
+                <div className="flex items-center gap-3">
+                  <label htmlFor={`salary-${b.id}`} className="flex-1 text-sm text-ink">
+                    {b.short}
+                    {rowChanged && !readOnly && (
+                      <span className="ml-2 text-[11px] text-amber-hover">changed</span>
+                    )}
+                  </label>
+                  <div className="relative">
+                    <span
+                      className={`${mono.className} absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-muted`}
+                    >
+                      ₦
+                    </span>
+                    <input
+                      id={`salary-${b.id}`}
+                      inputMode="numeric"
+                      autoComplete="off"
+                      aria-invalid={!!error}
+                      value={draft[b.id] ?? ""}
+                      disabled={readOnly || saving}
+                      onChange={(e) => {
+                        setDraft((d) => ({ ...d, [b.id]: e.target.value }));
+                        setJustSaved(false);
+                      }}
+                      onFocus={(e) => e.target.select()}
+                      onBlur={() =>
+                        setDraft((d) => ({ ...d, [b.id]: asText(parseAmount(d[b.id] ?? "")) }))
+                      }
+                      placeholder={readOnly ? "—" : "0"}
+                      className={`${mono.className} w-[160px] h-11 pl-7 pr-3 text-base text-right text-ink rounded-lg border bg-surface-raised outline-none transition placeholder:text-ink-subtle focus:border-amber focus:ring-2 focus:ring-amber-border disabled:bg-surface disabled:text-ink-secondary disabled:cursor-not-allowed ${
+                        error
+                          ? "border-cancelled-border"
+                          : rowChanged && !readOnly
+                            ? "border-amber-border"
+                            : "border-border"
+                      }`}
+                    />
+                  </div>
+                </div>
+                {error && (
+                  <p role="alert" className="mt-1 text-right text-[12px] text-cancelled">
+                    {error}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {!readOnly && (
+          <div className="mt-3 pt-3 border-t border-border flex flex-col-reverse tny:flex-row tny:items-center gap-3">
+            <div aria-live="polite" className="flex-1 text-[12px]">
+              {dirty ? (
+                <span className="text-amber-hover">
+                  Not saved yet — {changed.length === 1 ? "1 branch" : `${changed.length} branches`}{" "}
+                  changed.
+                </span>
+              ) : justSaved ? (
+                <span className="flex items-center gap-1 text-delivered">
+                  <Check className="w-3.5 h-3.5" /> Saved.
+                </span>
+              ) : null}
             </div>
+            {dirty && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setDraft(Object.fromEntries(branches.map((b) => [b.id, asText(savedOf(b.id))])));
+                  setErrors({});
+                }}
+                className={SECONDARY}
+              >
+                Undo
+              </button>
+            )}
+            <button type="submit" disabled={!dirty || saving} aria-busy={saving} className={PRIMARY}>
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              {saving ? "Saving…" : "Save salary"}
+            </button>
           </div>
-        ))}
-      </div>
+        )}
+      </form>
     </div>
   );
 }
