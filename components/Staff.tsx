@@ -9,12 +9,13 @@
  */
 
 import { useState } from "react";
-import { ChevronDown, KeyRound, Power, Sparkles, UserPlus } from "lucide-react";
+import { ChevronDown, KeyRound, Loader2, Power, Sparkles, UserPlus } from "lucide-react";
 import {
   ROLES,
   Role,
   User,
   addUser,
+  reloadUsers,
   resetPassword,
   setRole,
   setUserActive,
@@ -24,6 +25,7 @@ import {
 import { MIN_PASSWORD } from "@/lib/password";
 import {
   Avatar,
+  BookStatus,
   CARD,
   DANGER,
   Field,
@@ -92,10 +94,14 @@ function AddForm({ onDone }: { onDone: () => void }) {
   const [role, setRoleValue] = useState<Role>("accountant");
   const [password, setPassword] = useState(suggestPassword);
   const [message, setMessage] = useState<Message>({});
+  const [busy, setBusy] = useState(false);
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = addUser({ name, email, role, password });
+    if (busy) return;
+    setBusy(true);
+    const result = await addUser({ name, email, role, password });
+    setBusy(false);
     if (result.ok) onDone();
     else setMessage({ error: result.error });
   };
@@ -168,9 +174,9 @@ function AddForm({ onDone }: { onDone: () => void }) {
         <button type="button" onClick={onDone} className={SECONDARY}>
           Cancel
         </button>
-        <button type="submit" className={PRIMARY}>
-          <UserPlus className="w-4 h-4" />
-          Add staff member
+        <button type="submit" disabled={busy} aria-busy={busy} className={PRIMARY}>
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
+          {busy ? "Adding…" : "Add staff member"}
         </button>
       </div>
     </form>
@@ -182,9 +188,21 @@ function StaffRow({ person, isMe }: { person: User; isMe: boolean }) {
   const [open, setOpen] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [message, setMessage] = useState<Message>({});
+  const [busy, setBusy] = useState(false);
 
-  const report = (result: { ok: boolean; error?: string }, success: string) =>
+  /** One change at a time; the server's sentence either way. */
+  const report = async (
+    change: () => Promise<{ ok: boolean; error?: string }>,
+    success: string
+  ) => {
+    if (busy) return false;
+    setBusy(true);
+    setMessage({});
+    const result = await change();
+    setBusy(false);
     setMessage(result.ok ? { success } : { error: result.error });
+    return result.ok;
+  };
 
   return (
     <div className={person.active ? "" : "bg-surface/60"}>
@@ -237,7 +255,9 @@ function StaffRow({ person, isMe }: { person: User; isMe: boolean }) {
             <div className={`${LABEL} mb-2`}>Role</div>
             <RolePicker
               value={person.role}
-              onChange={(role) => report(setRole(person.id, role), "Role changed.")}
+              onChange={(role) =>
+                role !== person.role && report(() => setRole(person.id, role), "Role changed.")
+              }
             />
           </div>
 
@@ -254,11 +274,13 @@ function StaffRow({ person, isMe }: { person: User; isMe: boolean }) {
                 />
                 <button
                   type="button"
-                  disabled={!newPassword}
-                  onClick={() => {
-                    const result = resetPassword(person.id, newPassword);
-                    report(result, `New password set. Give it to ${person.name.split(" ")[0]}.`);
-                    if (result.ok) setNewPassword("");
+                  disabled={!newPassword || busy}
+                  onClick={async () => {
+                    const done = await report(
+                      () => resetPassword(person.id, newPassword),
+                      `New password set. Give it to ${person.name.split(" ")[0]} — they've been signed out everywhere.`
+                    );
+                    if (done) setNewPassword("");
                   }}
                   className={`${SECONDARY} shrink-0`}
                 >
@@ -271,10 +293,13 @@ function StaffRow({ person, isMe }: { person: User; isMe: boolean }) {
             {!isMe && (
               <button
                 type="button"
+                disabled={busy}
                 onClick={() =>
                   report(
-                    setUserActive(person.id, !person.active),
-                    person.active ? "Switched off. They can no longer sign in." : "Turned back on."
+                    () => setUserActive(person.id, !person.active),
+                    person.active
+                      ? "Switched off. They've been signed out and can no longer sign in."
+                      : "Turned back on."
                   )
                 }
                 className={person.active ? DANGER : SECONDARY}
@@ -293,7 +318,8 @@ function StaffRow({ person, isMe }: { person: User; isMe: boolean }) {
 }
 
 export default function Staff() {
-  const people = useUsers();
+  const list = useUsers();
+  const people = list.data ?? [];
   const me = useCurrentUser();
   const [adding, setAdding] = useState(false);
 
@@ -319,40 +345,46 @@ export default function Staff() {
 
       {adding && <AddForm onDone={() => setAdding(false)} />}
 
-      {/* HOW MANY OF EACH */}
-      <div className="grid grid-cols-3 gap-3 mb-4">
-        {ROLES.map((r) => {
-          const count = people.filter((p) => p.active && p.role === r.id).length;
-          return (
-            <div key={r.id} className={`${CARD} p-4`}>
-              <div className={LABEL}>{r.label}s</div>
-              <div className={`${mono.className} text-2xl text-ink mt-0.5`}>{count}</div>
-              <div className="hidden sm:block text-[12px] text-ink-subtle mt-1 leading-snug">
-                {r.description}
-              </div>
+      {!list.data ? (
+        <BookStatus state={list} onRetry={reloadUsers} loading="Loading staff…" />
+      ) : (
+        <>
+          {/* HOW MANY OF EACH */}
+          <div className="grid grid-cols-3 gap-3 mb-4">
+            {ROLES.map((r) => {
+              const count = people.filter((p) => p.active && p.role === r.id).length;
+              return (
+                <div key={r.id} className={`${CARD} p-4`}>
+                  <div className={LABEL}>{r.label}s</div>
+                  <div className={`${mono.className} text-2xl text-ink mt-0.5`}>{count}</div>
+                  <div className="hidden sm:block text-[12px] text-ink-subtle mt-1 leading-snug">
+                    {r.description}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className={CARD}>
+            <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+              <div className={`${syne.className} text-sm font-bold text-ink`}>Everyone</div>
+              <span className={LABEL}>
+                {people.filter((p) => p.active).length} active · {people.length} total
+              </span>
             </div>
-          );
-        })}
-      </div>
+            <div className="divide-y divide-border">
+              {sorted.map((p) => (
+                <StaffRow key={p.id} person={p} isMe={p.id === me?.id} />
+              ))}
+            </div>
+          </div>
 
-      <div className={CARD}>
-        <div className="px-4 py-3 border-b border-border flex items-center justify-between">
-          <div className={`${syne.className} text-sm font-bold text-ink`}>Everyone</div>
-          <span className={LABEL}>
-            {people.filter((p) => p.active).length} active · {people.length} total
-          </span>
-        </div>
-        <div className="divide-y divide-border">
-          {sorted.map((p) => (
-            <StaffRow key={p.id} person={p} isMe={p.id === me?.id} />
-          ))}
-        </div>
-      </div>
-
-      <p className="mt-4 text-[12px] text-ink-subtle">
-        People are switched off rather than removed, so the days they wrote up keep their
-        name.
-      </p>
+          <p className="mt-4 text-[12px] text-ink-subtle">
+            People are switched off rather than removed, so the days they wrote up keep their
+            name.
+          </p>
+        </>
+      )}
     </div>
   );
 }

@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, BookOpenCheck, Eye, EyeOff, Loader2, Lock, Split } from "lucide-react";
 import { signIn, useCurrentUser, useSessionUnreachable } from "@/lib/directory";
 import { useConfig } from "@/lib/config";
-import { DEMO_PASSWORD, seedUsers } from "@/data/demo";
+import { DEMO_ACCOUNTS, DEMO_PASSWORD } from "@/data/demo";
 import {
   Avatar,
   Field,
@@ -23,8 +23,6 @@ import {
   RoleBadge,
   syne,
 } from "@/components/shared";
-
-const DEMO_ACCOUNTS = seedUsers();
 
 /** Only ever send someone back to a page of this app. */
 function nextPath(): string {

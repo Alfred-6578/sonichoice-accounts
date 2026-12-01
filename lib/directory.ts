@@ -3,8 +3,7 @@
  *
  * Signing in, signing out, "who am I" and your own profile go to the
  * accounts API: the session is an HttpOnly cookie the server sets, and the
- * permissions come from the server too. The staff list still lives in the
- * browser until it moves over (phase 5).
+ * permissions come from the server too, and so does the staff list.
  *
  * Branches are data, read and changed through lib/store.ts. One rule matters:
  * a branch's id never changes once created, because every entry and salary in
@@ -16,10 +15,9 @@
 
 import { useSyncExternalStore } from "react";
 import { Ledger, monthKey, salaryKey, workingDays, entryKey } from "./accounting";
-import { MIN_PASSWORD, hashPassword, newSalt } from "./password";
-import { persisted } from "./persist";
-import { ApiError, api, attempt, onSignedOut } from "./api";
-import { seedUsers } from "@/data/demo";
+import { MIN_PASSWORD } from "./password";
+import { ApiError, Outcome, api, attempt, onSignedOut } from "./api";
+import { Loadable, resource, useResource } from "./resource";
 
 /* ── types ─────────────────────────────────────────────────────────────── */
 
@@ -42,8 +40,6 @@ export type User = {
   permissions?: Permission[];
 };
 
-/** The browser-held staff list, until Staff moves to the API (phase 5). */
-export type LocalUser = User & { salt: string; passwordHash: string };
 
 export type Branch = {
   /** Permanent. Entries are keyed by it. */
@@ -97,11 +93,20 @@ const GRANTS: Record<Role, Permission[]> = {
 export const can = (user: User | null | undefined, permission: Permission) =>
   !!user && user.active && (user.permissions ?? GRANTS[user.role]).includes(permission);
 
-/* ── stores ────────────────────────────────────────────────────────────── */
+/* ── the staff list (admins only) ──────────────────────────────────────── */
 
-const users = persisted<LocalUser[]>("sonichoice.accounts.users.v1", seedUsers);
+/* Everyone, switched off included: Staff lists them, and only the server
+   can say who exists. Only fetched once an admin opens Staff. */
+const usersResource = resource(async () => {
+  const raw = await api<{ items: User[] }>("GET", "/users?status=all");
+  return raw.items;
+});
 
-export const useUsers = users.use;
+export function useUsers(): Loadable<User[]> {
+  return useResource(usersResource);
+}
+
+export const reloadUsers = () => usersResource.load();
 
 /* ── the session ───────────────────────────────────────────────────────── */
 
@@ -125,7 +130,10 @@ function setMe(next: User | null) {
   const ended = me && !next;
   me = next;
   unreachable = false;
-  if (ended) endListeners.forEach((fn) => fn());
+  if (ended) {
+    usersResource.invalidate();
+    endListeners.forEach((fn) => fn());
+  }
   emit();
 }
 
@@ -256,80 +264,66 @@ export async function changePassword(current: string, next: string): Promise<Res
 
 /* ── staff (admins only) ───────────────────────────────────────────────── */
 
-function patchUser(id: string, changes: Partial<LocalUser>) {
-  users.write(users.read().map((u) => (u.id === id ? { ...u, ...changes } : u)));
-}
-
-/** The book must never be left with nobody able to manage it. */
-function leavesNoAdmin(id: string, after: Partial<LocalUser>): boolean {
-  const next = users.read().map((u) => (u.id === id ? { ...u, ...after } : u));
-  return !next.some((u) => u.active && u.role === "admin");
-}
+/* The server enforces the rules that keep the book manageable (never
+   switch off yourself, always one active admin) and words the refusal; these
+   functions check only what can be told without asking. */
 
 function requireAdmin(): Result | null {
   return can(currentUser(), "manage-staff") ? null : fail("Only an admin can change staff.");
 }
 
-export function addUser(input: {
+/** After any change: re-read the list, and yourself if it was you. */
+async function afterStaffChange<T>(result: Outcome<T>, id?: string): Promise<Result> {
+  if (!result.ok) return fail(result.error);
+  await usersResource.load();
+  if (id && id === me?.id) await refreshSession();
+  return OK;
+}
+
+export async function addUser(input: {
   name: string;
   email: string;
   role: Role;
   password: string;
-}): Result {
+}): Promise<Result> {
   const denied = requireAdmin();
   if (denied) return denied;
   const name = input.name.trim();
   const email = normalEmail(input.email);
   if (!name) return fail("Give their full name.");
   if (!looksLikeEmail(email)) return fail("That doesn't look like an email address.");
-  if (users.read().some((u) => u.email === email))
-    return fail("Someone already signs in with that email.");
   if (input.password.length < MIN_PASSWORD)
     return fail(`The first password needs at least ${MIN_PASSWORD} characters.`);
-
-  const salt = newSalt();
-  users.write([
-    ...users.read(),
-    {
-      id: `u-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-      name,
-      email,
-      role: input.role,
-      active: true,
-      salt,
-      passwordHash: hashPassword(input.password, salt),
-      createdAt: new Date().toISOString(),
-    },
-  ]);
-  return OK;
+  return afterStaffChange(
+    await attempt("POST", "/users", { name, email, role: input.role, password: input.password })
+  );
 }
 
-export function setRole(id: string, role: Role): Result {
+export async function setRole(id: string, role: Role): Promise<Result> {
   const denied = requireAdmin();
   if (denied) return denied;
-  if (leavesNoAdmin(id, { role })) return fail("Keep at least one active admin.");
-  patchUser(id, { role });
-  return OK;
+  return afterStaffChange(await attempt("PATCH", `/users/${id}`, { role }), id);
 }
 
-export function setUserActive(id: string, active: boolean): Result {
+/** Switching someone off signs them out everywhere at once (the server does it). */
+export async function setUserActive(id: string, active: boolean): Promise<Result> {
   const denied = requireAdmin();
   if (denied) return denied;
-  if (!active && currentUser()?.id === id)
-    return fail("You can't switch off your own account.");
-  if (leavesNoAdmin(id, { active })) return fail("Keep at least one active admin.");
-  patchUser(id, { active });
-  return OK;
+  if (!active && me?.id === id) return fail("You can't switch off your own account.");
+  return afterStaffChange(
+    await attempt("POST", `/users/${id}/${active ? "activate" : "deactivate"}`),
+    id
+  );
 }
 
-export function resetPassword(id: string, password: string): Result {
+/** Signs that person out everywhere; they use the new password next time. */
+export async function resetPassword(id: string, password: string): Promise<Result> {
   const denied = requireAdmin();
   if (denied) return denied;
   if (password.length < MIN_PASSWORD)
     return fail(`The new password needs at least ${MIN_PASSWORD} characters.`);
-  const salt = newSalt();
-  patchUser(id, { salt, passwordHash: hashPassword(password, salt) });
-  return OK;
+  const result = await attempt("POST", `/users/${id}/password`, { password });
+  return result.ok ? OK : fail(result.error);
 }
 
 /* ── branches in the books ─────────────────────────────────────────────── */
