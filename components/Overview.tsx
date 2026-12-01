@@ -8,6 +8,7 @@
  * here, by design.
  */
 
+import { useState } from "react";
 import Link from "next/link";
 import { AlertCircle, ArrowRight, Lock, Plus } from "lucide-react";
 import {
@@ -40,12 +41,17 @@ import {
   useOpeningMonth,
 } from "@/components/shared";
 
+/* The rest sit behind "Show all", not in a scroll box inside the page: a
+   box that scrolls inside a scrolling page is hard to work on a phone. */
+const OUTSTANDING_SHOWN = 6;
+
 const shortDate = (date: string) =>
   parseDateKey(date).toLocaleDateString("en-NG", { day: "numeric", month: "short" });
 
 export default function Overview() {
   const today = useToday();
   const { year, month, go } = useOpeningMonth(today);
+  const [showAll, setShowAll] = useState(false);
   const book = useMonthBook(year, month);
   const ledger = useLedger(year, month);
   const user = useCurrentUser();
@@ -93,14 +99,14 @@ export default function Overview() {
         title="Overview"
         subtitle={`Where ${MONTH_NAMES[month]} stands across every branch`}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <MonthNav
             year={year}
             month={month}
             onChange={go}
           />
           {can(user, "edit-book") && (
-            <Link href="/entry" className={`${PRIMARY} whitespace-nowrap px-4`}>
+            <Link href="/entry" className={`${PRIMARY} whitespace-nowrap px-4 flex-1 xsm:flex-none`}>
               <Plus className="w-4 h-4" />
               Enter day
             </Link>
@@ -232,8 +238,12 @@ export default function Overview() {
                   Every day up to today is written up.
                 </div>
               ) : (
-                <div className="divide-y divide-border max-h-[320px] overflow-y-auto">
-                  {outstanding.slice(0, 12).map(({ branch, date }) => (
+                <div
+                  className={`divide-y divide-border ${
+                    showAll ? "lg:max-h-[420px] lg:overflow-y-auto" : ""
+                  }`}
+                >
+                  {(showAll ? outstanding : outstanding.slice(0, OUTSTANDING_SHOWN)).map(({ branch, date }) => (
                     <Link
                       key={`${branch.id}-${date}`}
                       href={`/entry?branch=${branch.id}&date=${date}`}
@@ -247,6 +257,14 @@ export default function Overview() {
                       <ArrowRight className="w-4 h-4 text-ink-subtle shrink-0" />
                     </Link>
                   ))}
+                  {outstanding.length > OUTSTANDING_SHOWN && (
+                    <button
+                      onClick={() => setShowAll((s) => !s)}
+                      className="w-full min-h-11 px-4 text-[13px] text-amber-hover hover:bg-surface transition cursor-pointer rounded-b-xl"
+                    >
+                      {showAll ? "Show fewer" : `Show all ${outstanding.length} days`}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

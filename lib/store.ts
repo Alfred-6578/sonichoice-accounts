@@ -32,7 +32,7 @@ import {
 } from "./accounting";
 import { Outcome, api, attempt } from "./api";
 import { Loadable, Resource, resource, useResource } from "./resource";
-import { today } from "./config";
+import { configReady, today } from "./config";
 import { Branch, Result, currentUserCan, onSessionEnd } from "./directory";
 
 /* ── the shapes the API sends ──────────────────────────────────────────── */
@@ -192,7 +192,9 @@ function invalidateAllMonths() {
 
 const branchesResource = resource(async () => {
   /* Archived ones too: old months still show a closed branch's figures. The
-     summary is this month so far, for the cards on the Branches screen. */
+     summary is this month so far, for the cards on the Branches screen — by
+     the server's date, which may be a different month from the device's. */
+  await configReady();
   const month = today().slice(0, 7);
   const raw = await api<{ items: ApiBranch[] }>(
     "GET",

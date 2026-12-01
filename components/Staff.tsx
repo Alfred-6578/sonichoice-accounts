@@ -350,12 +350,15 @@ export default function Staff() {
       ) : (
         <>
           {/* HOW MANY OF EACH */}
-          <div className="grid grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-3 gap-2 tny:gap-3 mb-4">
             {ROLES.map((r) => {
               const count = people.filter((p) => p.active && p.role === r.id).length;
               return (
-                <div key={r.id} className={`${CARD} p-4`}>
-                  <div className={LABEL}>{r.label}s</div>
+                <div key={r.id} className={`${CARD} p-3 tny:p-4 min-w-0`}>
+                  {/* "ACCOUNTANTS" is wider than a third of a small phone. */}
+                  <div className={`${LABEL} tracking-normal tny:tracking-wider truncate`}>
+                    {r.label}s
+                  </div>
                   <div className={`${mono.className} text-2xl text-ink mt-0.5`}>{count}</div>
                   <div className="hidden sm:block text-[12px] text-ink-subtle mt-1 leading-snug">
                     {r.description}

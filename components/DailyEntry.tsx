@@ -153,19 +153,19 @@ function AmountRow({
         aria-hidden
         className="absolute left-0 inset-y-0 w-[3px] bg-amber opacity-0 group-focus-within:opacity-100 transition"
       />
-      <div className="flex items-center gap-3 pl-3 pr-3 tny:pr-4 py-2">
+      <div className="flex items-center gap-2 tny:gap-3 pl-3 pr-3 tny:pr-4 py-2">
         <span
-          className={`${mono.className} w-6 shrink-0 text-right text-[12px] ${
+          className={`${mono.className} w-5 tny:w-6 shrink-0 text-right text-[12px] ${
             filled ? "text-amber-hover" : "text-ink-subtle"
           }`}
         >
           {number}
         </span>
 
-        <label htmlFor={id} className="min-w-0 flex-1 flex items-center gap-3 cursor-pointer">
+        <label htmlFor={id} className="min-w-0 flex-1 flex items-center gap-2 tny:gap-3 cursor-pointer">
           <span className="min-w-0">
             <span
-              className={`block text-[15px] leading-snug truncate ${
+              className={`block text-[15px] leading-snug sm:truncate ${
                 filled ? "text-ink font-medium" : "text-ink-secondary"
               }`}
             >
@@ -176,7 +176,7 @@ function AmountRow({
                 </span>
               )}
             </span>
-            {sub && <span className="block text-[12px] text-ink-subtle truncate">{sub}</span>}
+            {sub && <span className="block text-[12px] text-ink-subtle sm:truncate">{sub}</span>}
           </span>
           <span
             aria-hidden
@@ -204,7 +204,7 @@ function AmountRow({
             onBlur={() => onValue(asText(parseAmount(value)))}
             placeholder={disabled ? "" : "0"}
             disabled={disabled}
-            className={`${mono.className} w-[128px] tny:w-[156px] h-11 pl-7 pr-3 text-base text-right rounded-lg border outline-none transition focus:border-amber focus:ring-2 focus:ring-amber-border focus:bg-surface-raised disabled:cursor-not-allowed ${
+            className={`${mono.className} w-[116px] tny:w-[156px] h-11 pl-7 pr-3 text-base text-right rounded-lg border outline-none transition focus:border-amber focus:ring-2 focus:ring-amber-border focus:bg-surface-raised disabled:cursor-not-allowed ${
               filled
                 ? "border-amber-border bg-surface-raised text-ink font-medium"
                 : "border-border bg-surface text-ink-muted"
@@ -680,7 +680,7 @@ function DayForm({
             {firstMissing && !readOnly && (
               <button
                 onClick={() => go({ branchId, date: firstMissing })}
-                className="flex items-center gap-1 text-amber-hover hover:underline cursor-pointer"
+                className="flex items-center gap-1 -my-[13px] py-[13px] text-left text-amber-hover hover:underline cursor-pointer"
               >
                 First missing day this month: {sentenceDate(firstMissing)}
                 <ArrowRight className="w-3 h-3" />

@@ -68,6 +68,10 @@ export function useConfig(): AppConfig | null {
   return useSyncExternalStore(subscribe, () => config, () => null);
 }
 
+/** Resolves once the server has answered (or failed to), for code that needs
+ *  the server's date before it can ask for anything. */
+export const configReady = (): Promise<void> => (config ? Promise.resolve() : load());
+
 /** Today as YYYY-MM-DD by the server's calendar, for code outside React. */
 export const today = () => config?.today || todayKey();
 
