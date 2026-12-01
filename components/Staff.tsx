@@ -21,8 +21,8 @@ import {
   setUserActive,
   useCurrentUser,
   useUsers,
+  MIN_PASSWORD,
 } from "@/lib/directory";
-import { MIN_PASSWORD } from "@/lib/password";
 import {
   Avatar,
   BookStatus,

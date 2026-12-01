@@ -15,7 +15,6 @@
 
 import { useSyncExternalStore } from "react";
 import { Ledger, monthKey, salaryKey, workingDays, entryKey } from "./accounting";
-import { MIN_PASSWORD } from "./password";
 import { ApiError, Outcome, api, attempt, onSignedOut } from "./api";
 import { Loadable, resource, useResource } from "./resource";
 
@@ -55,6 +54,9 @@ export type Branch = {
 };
 
 export type Result = { ok: true } | { ok: false; error: string };
+
+/** The server's minimum (`minPasswordLength` in /config); it checks again. */
+export const MIN_PASSWORD = 8;
 const fail = (error: string): Result => ({ ok: false, error });
 const OK: Result = { ok: true };
 

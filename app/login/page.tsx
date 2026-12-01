@@ -3,24 +3,20 @@
 /**
  * Sign in. The first screen anybody sees, and the only one outside the shell.
  *
- * The accounts API checks the password and sets the session cookie. The
- * demo accounts panel at the foot only appears when the server says it is a
- * demo server (`demo` in /config), never on the real book.
+ * The accounts API checks the password and sets the session cookie. Nobody
+ * signs up here: the first admin is created on the server, and everyone else
+ * is added from Staff.
  */
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, BookOpenCheck, Eye, EyeOff, Loader2, Lock, Split } from "lucide-react";
 import { signIn, useCurrentUser, useSessionUnreachable } from "@/lib/directory";
-import { useConfig } from "@/lib/config";
-import { DEMO_ACCOUNTS, DEMO_PASSWORD } from "@/data/demo";
 import {
-  Avatar,
   Field,
   FormMessage,
   INPUT,
   PRIMARY,
-  RoleBadge,
   syne,
 } from "@/components/shared";
 
@@ -51,7 +47,6 @@ const POINTS = [
 export default function LoginPage() {
   const user = useCurrentUser();
   const unreachable = useSessionUnreachable();
-  const config = useConfig();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [email, setEmail] = useState("");
@@ -83,12 +78,6 @@ export default function LoginPage() {
   /* Show the form once the server has said nobody is signed in — or could
      not be asked, in which case signing in says so plainly. */
   const showForm = user === null || (user === undefined && unreachable);
-
-  const fill = (address: string) => {
-    setEmail(address);
-    setPassword(DEMO_PASSWORD);
-    setError("");
-  };
 
   return (
     <div className="min-h-dvh bg-surface lg:grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
@@ -245,36 +234,6 @@ export default function LoginPage() {
             </form>
           )}
 
-          {/* DEMO ACCOUNTS — only on a server that says it is a demo */}
-          {showForm && config?.demo && (
-            <div className="mt-10 rounded-xl border border-dashed border-border-strong bg-surface-raised/60 p-3">
-              <div className="px-1 pb-2 text-[11px] uppercase tracking-wider text-ink-subtle">
-                Demo build · try a role
-              </div>
-              <div className="space-y-1">
-                {DEMO_ACCOUNTS.map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => fill(u.email)}
-                    className={`w-full flex items-center gap-3 p-2 rounded-lg text-left transition cursor-pointer ${
-                      email === u.email ? "bg-amber-muted" : "hover:bg-surface"
-                    }`}
-                  >
-                    <Avatar name={u.name} size="sm" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm text-ink truncate">{u.name}</span>
-                      <span className="block text-[11px] text-ink-subtle truncate">{u.email}</span>
-                    </span>
-                    <RoleBadge role={u.role} />
-                  </button>
-                ))}
-              </div>
-              <div className="px-1 pt-2 text-[11px] text-ink-subtle">
-                Tapping one fills the form. Every demo account uses the same password.
-              </div>
-            </div>
-          )}
         </div>
       </main>
     </div>

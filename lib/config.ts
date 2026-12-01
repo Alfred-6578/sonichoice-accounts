@@ -21,7 +21,7 @@ export type AppConfig = {
   currency: string;
   editGraceDays: number;
   minPasswordLength: number;
-  /** True only on a demo server; shows the demo accounts on sign-in. */
+  /** True only on a demo server. Sent by the API; nothing here reads it. */
   demo: boolean;
   inventoryUrl: string;
 };

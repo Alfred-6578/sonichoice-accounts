@@ -7,7 +7,6 @@
 
 import { useState } from "react";
 import { Check, Loader2, LogOut, X } from "lucide-react";
-import { MIN_PASSWORD } from "@/lib/password";
 import {
   Permission,
   ROLES,
@@ -16,6 +15,7 @@ import {
   changePassword,
   signOut,
   updateProfile,
+  MIN_PASSWORD,
 } from "@/lib/directory";
 import {
   Avatar,
