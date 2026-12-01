@@ -6,7 +6,7 @@
  */
 
 import { useState } from "react";
-import { Check, LogOut, X } from "lucide-react";
+import { Check, Loader2, LogOut, X } from "lucide-react";
 import { MIN_PASSWORD } from "@/lib/password";
 import {
   Permission,
@@ -17,7 +17,6 @@ import {
   signOut,
   updateProfile,
 } from "@/lib/directory";
-import { useLedger } from "@/lib/store";
 import {
   Avatar,
   CARD,
@@ -48,11 +47,15 @@ function Details({ user }: { user: User }) {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [message, setMessage] = useState<{ error?: string; success?: string }>({});
+  const [busy, setBusy] = useState(false);
   const changed = name.trim() !== user.name || email.trim().toLowerCase() !== user.email;
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    const result = updateProfile({ name, email });
+    if (busy) return;
+    setBusy(true);
+    const result = await updateProfile({ name, email });
+    setBusy(false);
     setMessage(result.ok ? { success: "Saved." } : { error: result.error });
   };
 
@@ -92,8 +95,9 @@ function Details({ user }: { user: User }) {
         <div className="flex-1">
           <FormMessage {...message} />
         </div>
-        <button type="submit" disabled={!changed} className={PRIMARY}>
-          Save details
+        <button type="submit" disabled={!changed || busy} aria-busy={busy} className={PRIMARY}>
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+          {busy ? "Saving…" : "Save details"}
         </button>
       </div>
     </form>
@@ -105,19 +109,25 @@ function Password() {
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
   const [message, setMessage] = useState<{ error?: string; success?: string }>({});
+  const [busy, setBusy] = useState(false);
 
-  const save = (e: React.FormEvent) => {
+  const save = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (next !== again) {
       setMessage({ error: "The two new passwords don't match." });
       return;
     }
-    const result = changePassword(current, next);
+    setBusy(true);
+    const result = await changePassword(current, next);
+    setBusy(false);
     if (result.ok) {
       setCurrent("");
       setNext("");
       setAgain("");
-      setMessage({ success: "Password changed. Use the new one next time you sign in." });
+      setMessage({
+        success: "Password changed. Any other device you were signed in on will need it now.",
+      });
     } else setMessage({ error: result.error });
   };
 
@@ -172,8 +182,14 @@ function Password() {
         <div className="flex-1">
           <FormMessage {...message} />
         </div>
-        <button type="submit" disabled={!current || !next || !again} className={PRIMARY}>
-          Change password
+        <button
+          type="submit"
+          disabled={!current || !next || !again || busy}
+          aria-busy={busy}
+          className={PRIMARY}
+        >
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+          {busy ? "Changing…" : "Change password"}
         </button>
       </div>
     </form>
@@ -181,8 +197,9 @@ function Password() {
 }
 
 export default function Profile({ user }: { user: User }) {
-  const ledger = useLedger();
-  const written = Object.values(ledger.entries).filter((e) => e.recordedBy === user.name).length;
+  /* Counted by the server against the person, not the name, so a rename
+     doesn't reset it. */
+  const written = user.daysWrittenUp ?? 0;
   const role = ROLES.find((r) => r.id === user.role);
 
   return (

@@ -83,6 +83,9 @@ export type Entry = {
   notes?: Record<string, string>;
   recordedBy?: string;
   recordedAt?: string;
+  /** The server's count of saves to this day; sent back so two clerks can't
+   *  overwrite each other. Absent until the day is first saved. */
+  version?: number;
 };
 
 export type Ledger = {

@@ -2,6 +2,7 @@
 
 /** Pieces the three accounting screens share: type, card chrome, pickers. */
 
+import { useState } from "react";
 import { DM_Mono, Syne } from "next/font/google";
 import { ChevronLeft, ChevronRight, Lock } from "lucide-react";
 import { MONTH_NAMES, parseDateKey } from "@/lib/accounting";
@@ -242,4 +243,51 @@ export function PageTitle({
       {children && <div className="shrink-0">{children}</div>}
     </div>
   );
+}
+
+/**
+ * What a screen shows in place of a month that isn't here yet: a quiet line
+ * while it loads, and the server's sentence with a retry if it didn't come.
+ * Never zeros — an empty table would read as a month nobody wrote up.
+ */
+export function BookStatus({
+  state,
+  onRetry,
+  loading = "Loading the book…",
+}: {
+  state: { status: "loading" } | { status: "error"; error: string } | { status: string };
+  onRetry: () => void;
+  loading?: string;
+}) {
+  if (state.status === "error")
+    return (
+      <div className={`${CARD} px-6 py-10 text-center`}>
+        <p className="text-sm text-ink-secondary">
+          {"error" in state ? state.error : "Couldn't load this month."}
+        </p>
+        <button onClick={onRetry} className={`${SECONDARY} mx-auto mt-4`}>
+          Try again
+        </button>
+      </div>
+    );
+  return (
+    <div
+      role="status"
+      className={`${CARD} px-6 py-10 flex items-center justify-center gap-2 text-sm text-ink-muted`}
+    >
+      <span className="w-4 h-4 rounded-full border-2 border-border border-t-amber animate-spin" />
+      {loading}
+    </div>
+  );
+}
+
+/** The month a screen opens on: this one, by the server's calendar. */
+export function useOpeningMonth(today: string) {
+  const [year, setYear] = useState(() => Number(today.slice(0, 4)));
+  const [month, setMonth] = useState(() => Number(today.slice(5, 7)) - 1);
+  const go = (y: number, m: number) => {
+    setYear(y);
+    setMonth(m);
+  };
+  return { year, month, go };
 }

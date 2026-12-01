@@ -17,13 +17,12 @@ import {
   monthKey,
   salaryKey,
 } from "@/lib/accounting";
-import type { Branch, Role, User } from "@/lib/directory";
-import { hashPassword } from "@/lib/password";
+import type { Branch, Role } from "@/lib/directory";
 
 /**
  * The branches a fresh install starts with — the same three the inventory
- * system runs on. After that they live in the directory store and are managed
- * on the Branches screen; read them with useBranches(), not from here.
+ * system runs on. After that they live on the server and are managed on the
+ * Branches screen; read them with useBranches(), not from here.
  */
 export const SEED_BRANCHES: Branch[] = [
   { id: "enugu", name: "Enugu Head Office", short: "Enugu", active: true },
@@ -32,31 +31,17 @@ export const SEED_BRANCHES: Branch[] = [
 ];
 
 /**
- * One account per role, so the demo can show what each one sees. The shared
- * password is printed on the sign-in screen while this is a demo build.
+ * One account per role, so a demo server can show what each one sees. Only
+ * listed on the sign-in screen when /config says `demo`; the accounts
+ * themselves live on that server, with this shared password.
  */
 export const DEMO_PASSWORD = "sonichoice123";
 
-export function seedUsers(): User[] {
-  const people: [string, string, string, Role][] = [
-    ["u-admin", "Chinedu Okafor", "admin@sonichoicelogistics.com", "admin"],
-    ["u-accounts", "Amaka Eze", "accounts@sonichoicelogistics.com", "accountant"],
-    ["u-viewer", "Ifeanyi Nnaji", "manager@sonichoicelogistics.com", "viewer"],
-  ];
-  return people.map(([id, name, email, role]) => {
-    const salt = `seed-${id}`;
-    return {
-      id,
-      name,
-      email,
-      role,
-      active: true,
-      salt,
-      passwordHash: hashPassword(DEMO_PASSWORD, salt),
-      createdAt: "2026-11-01T09:00:00",
-    };
-  });
-}
+export const DEMO_ACCOUNTS: { id: string; name: string; email: string; role: Role }[] = [
+  { id: "u-admin", name: "Chinedu Okafor", email: "admin@sonichoicelogistics.com", role: "admin" },
+  { id: "u-accounts", name: "Amaka Eze", email: "accounts@sonichoicelogistics.com", role: "accountant" },
+  { id: "u-viewer", name: "Ifeanyi Nnaji", email: "manager@sonichoicelogistics.com", role: "viewer" },
+];
 
 /** The month the sample book covers. */
 export const DEMO_YEAR = 2026;

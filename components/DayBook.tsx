@@ -24,10 +24,20 @@ import {
   isBlank,
   parseDateKey,
 } from "@/lib/accounting";
-import { useLedger } from "@/lib/store";
-import { DEMO_MONTH, DEMO_YEAR } from "@/data/demo";
-import { Branch, branchesForMonth, useBranches } from "@/lib/directory";
-import { BranchTabs, CARD, Figure, LABEL, MonthNav, mono, syne } from "@/components/shared";
+import { reloadMonth, useBranches, useLedger, useMonthBook } from "@/lib/store";
+import { useToday } from "@/lib/config";
+import { Branch, branchesForMonth } from "@/lib/directory";
+import {
+  BookStatus,
+  BranchTabs,
+  CARD,
+  Figure,
+  LABEL,
+  MonthNav,
+  mono,
+  syne,
+  useOpeningMonth,
+} from "@/components/shared";
 
 /** Every day in the book opens on Enter day — to edit, or to read once closed. */
 const dayHref = (branchId: string, date: string) =>
@@ -181,12 +191,12 @@ function AllBranches({
   month: number;
   branches: Branch[];
 }) {
-  const ledger = useLedger();
+  const ledger = useLedger(year, month);
   const books = branches.map((b) => ({
     branch: b,
     rows: daybook(ledger, b.id, year, month),
   }));
-  const dates = books[0].rows;
+  const dates = books[0]?.rows ?? [];
 
   const cols = `minmax(72px,0.8fr) ${branches.map(
     () => "repeat(3, minmax(78px, 1fr))"
@@ -304,9 +314,9 @@ function AllBranches({
 }
 
 export default function DayBook() {
-  const ledger = useLedger();
-  const [year, setYear] = useState(DEMO_YEAR);
-  const [month, setMonth] = useState(DEMO_MONTH);
+  const { year, month, go } = useOpeningMonth(useToday());
+  const book = useMonthBook(year, month);
+  const ledger = useLedger(year, month);
   const branches = branchesForMonth(useBranches(), ledger, year, month);
   const [picked, setBranchId] = useState(branches[0]?.id || "all");
   /* A branch archived before this month is not in its book; fall back to all. */
@@ -331,10 +341,7 @@ export default function DayBook() {
         <MonthNav
           year={year}
           month={month}
-          onChange={(y, m) => {
-            setYear(y);
-            setMonth(m);
-          }}
+          onChange={go}
         />
         <div className="flex-1 min-w-0">
           <BranchTabs
@@ -346,26 +353,32 @@ export default function DayBook() {
         </div>
       </div>
 
-      <div className={`${CARD} p-4 mb-4 grid grid-cols-2 tny:grid-cols-4 gap-4`}>
-        <Figure label="Revenue" value={formatNaira(summary.revenue)} />
-        <Figure label="Expenses" value={formatNaira(summary.total)} />
-        <Figure
-          label="Balance"
-          value={formatNaira(summary.balance)}
-          tone={summary.balance < 0 ? "bad" : "good"}
-        />
-        <Figure
-          label="Not recorded"
-          value={`${summary.missingDays} ${summary.missingDays === 1 ? "day" : "days"}`}
-          tone={summary.missingDays > 0 ? "amber" : "ink"}
-          hint={`${MONTH_NAMES[month]} ${year}`}
-        />
-      </div>
-
-      {all ? (
-        <AllBranches year={year} month={month} branches={branches} />
+      {!book.data ? (
+        <BookStatus state={book} onRetry={() => reloadMonth(year, month)} />
       ) : (
-        <SingleBranch branchId={branchId} rows={daybook(ledger, branchId, year, month)} />
+        <>
+          <div className={`${CARD} p-4 mb-4 grid grid-cols-2 tny:grid-cols-4 gap-4`}>
+            <Figure label="Revenue" value={formatNaira(summary.revenue)} />
+            <Figure label="Expenses" value={formatNaira(summary.total)} />
+            <Figure
+              label="Balance"
+              value={formatNaira(summary.balance)}
+              tone={summary.balance < 0 ? "bad" : "good"}
+            />
+            <Figure
+              label="Not recorded"
+              value={`${summary.missingDays} ${summary.missingDays === 1 ? "day" : "days"}`}
+              tone={summary.missingDays > 0 ? "amber" : "ink"}
+              hint={`${MONTH_NAMES[month]} ${year}`}
+            />
+          </div>
+
+          {all ? (
+            <AllBranches year={year} month={month} branches={branches} />
+          ) : (
+            <SingleBranch branchId={branchId} rows={daybook(ledger, branchId, year, month)} />
+          )}
+        </>
       )}
     </div>
   );

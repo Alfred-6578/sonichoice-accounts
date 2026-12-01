@@ -27,12 +27,14 @@ import {
   ChevronRight,
   CornerDownLeft,
   Eye,
+  Loader2,
   Lock,
   RotateCcw,
 } from "lucide-react";
 import {
   Category,
   Entry,
+  Ledger,
   balanceOf,
   cashMovementLines,
   cashMovementTotal,
@@ -48,14 +50,15 @@ import {
   operatingTotal,
   parseAmount,
   parseDateKey,
-  todayKey,
   weekOfMonth,
   weekdayLetter,
   workingDays,
 } from "@/lib/accounting";
-import { saveEntry, useLedger } from "@/lib/store";
-import { branchShort, can, roleLabel, useBranches, useCurrentUser } from "@/lib/directory";
+import { reloadBranches, reloadMonth, saveEntry, useBranchesLoaded, useMonthBookOf } from "@/lib/store";
+import { useToday } from "@/lib/config";
+import { Branch, branchShort, can, roleLabel, useCurrentUser } from "@/lib/directory";
 import {
+  BookStatus,
   BranchTabs,
   CARD,
   LABEL,
@@ -295,19 +298,28 @@ function LineGroup({
 
 /* ── the screen ─────────────────────────────────────────────────────────── */
 
-export default function DailyEntry({
-  initialBranchId,
-  initialDate,
-}: {
+type Props = {
   /** Set when arriving from a link that names the day to fill in. */
   initialBranchId?: string;
   initialDate?: string;
-} = {}) {
-  const ledger = useLedger();
+};
+
+/** The form needs the branch list to pick its first tab, so it waits for it. */
+export default function DailyEntry(props: Props = {}) {
+  const branches = useBranchesLoaded();
+  if (!branches.data?.length)
+    return <BookStatus state={branches} onRetry={reloadBranches} loading="Loading branches…" />;
+  return <DayForm {...props} branches={branches.data} />;
+}
+
+function DayForm({
+  initialBranchId,
+  initialDate,
+  branches,
+}: Props & { branches: Branch[] }) {
   const user = useCurrentUser();
-  const branches = useBranches();
   const open = branches.filter((b) => b.active);
-  const today = todayKey();
+  const today = useToday();
 
   const [branchId, setBranchId] = useState(
     initialBranchId && branches.some((b) => b.id === initialBranchId)
@@ -315,10 +327,28 @@ export default function DailyEntry({
       : open[0]?.id || branches[0].id
   );
   const [date, setDate] = useState(initialDate || today);
+
+  /* The day's month, and — for the week strip at a month's edge — the months
+     its Monday and Saturday fall in. Usually all three are the same one. */
+  const week = weekAround(date);
+  const book = useMonthBookOf(date);
+  const weekStart = useMonthBookOf(week[0]);
+  const weekEnd = useMonthBookOf(week[5]);
+  const loading = !book.data;
+  const ledger = book.data?.ledger;
+  const ledgerOf: Record<string, Ledger | undefined> = {
+    [week[0].slice(0, 7)]: weekStart.data?.ledger,
+    [week[5].slice(0, 7)]: weekEnd.data?.ledger,
+    [date.slice(0, 7)]: ledger,
+  };
+
   const [revenue, setRevenue] = useState("");
   const [draft, setDraft] = useState<Draft>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [justSaved, setJustSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  /** The server's answer when a save didn't go through. */
+  const [saveError, setSaveError] = useState("");
   /** Where someone asked to go while holding unsaved figures. */
   const [pending, setPending] = useState<Target | null>(null);
 
@@ -330,14 +360,17 @@ export default function DailyEntry({
     ? open
     : [...open, ...branches.filter((b) => b.id === branchId)];
 
-  const stored = ledger.entries[entryKey(branchId, date)];
+  const stored = ledger?.entries[entryKey(branchId, date)];
 
   /* Opening a different branch or day loads whatever is already written.
      Done during render rather than in an effect, so the fields are never
      briefly blank — the pattern React documents for state derived from a
-     changing key. The stamp also covers the ledger arriving after hydration,
-     when the stored book is read out of this browser for the first time. */
-  const stamp = `${branchId}|${date}|${stored?.recordedAt || ""}`;
+     changing key. The stamp also covers the month arriving from the server,
+     and a newer version of the day replacing this one (a save, or someone
+     else's save winning a conflict). */
+  const stamp = `${branchId}|${date}|${
+    loading ? "loading" : `${stored?.version ?? ""}|${stored?.recordedAt ?? ""}`
+  }`;
   /* Starts empty so the first render loads too: the shell only mounts this
      once the book is read, so there may be no later change to trigger it. */
   const [loadedStamp, setLoadedStamp] = useState("");
@@ -371,14 +404,15 @@ export default function DailyEntry({
 
   /* The form lists every open line, plus any archived line this day already
      has a figure on — so an old day can still be read and corrected. */
-  const lines = categoriesForEntry(ledger.categories, stored);
+  const categories = ledger?.categories ?? [];
+  const lines = categoriesForEntry(categories, stored);
   const expenses = expenseLines(lines);
   const movements = cashMovementLines(lines);
   const order = [...expenses, ...movements].map((c) => c.id);
   const numberOf = (id: string) => order.indexOf(id) + 1;
 
-  const operating = operatingTotal(entry, ledger.categories);
-  const moved = cashMovementTotal(entry, ledger.categories);
+  const operating = operatingTotal(entry, categories);
+  const moved = cashMovementTotal(entry, categories);
   const balance = balanceOf(entry);
   const filledLines = Object.keys(entry.amounts).length;
 
@@ -387,13 +421,15 @@ export default function DailyEntry({
   );
 
   const sunday = isSunday(date);
-  const locked = isLocked(date);
+  const locked = isLocked(date, today);
   const allowed = can(user, "edit-book");
   const readOnly = locked || !allowed || sunday;
+  /* Nothing can be typed until the day's figures are here to type over. */
+  const inputsOff = readOnly || loading || saving;
 
   const hasSomething = entry.revenue > 0 || filledLines > 0;
-  const dirty = !readOnly && fingerprint(entry) !== fingerprint(stored);
-  const canSave = !readOnly && hasSomething && !missingNote && (dirty || !stored);
+  const dirty = !readOnly && !loading && fingerprint(entry) !== fingerprint(stored);
+  const canSave = !inputsOff && hasSomething && !missingNote && (dirty || !stored);
 
   /* Closing the tab or reloading with figures unsaved asks the browser to warn. */
   useEffect(() => {
@@ -403,7 +439,10 @@ export default function DailyEntry({
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  const touched = () => setJustSaved(false);
+  const touched = () => {
+    setJustSaved(false);
+    setSaveError("");
+  };
   const set = (id: string, value: string) => {
     setDraft((d) => ({ ...d, [id]: value }));
     touched();
@@ -418,6 +457,7 @@ export default function DailyEntry({
     setDate(d);
     setPending(null);
     setJustSaved(false);
+    setSaveError("");
   };
 
   /** Every change of branch or day comes through here, so nothing typed is lost. */
@@ -427,15 +467,29 @@ export default function DailyEntry({
     else moveTo(target);
   };
 
-  const commit = () => {
+  /** Sends the day; the server records who saved it and when. */
+  const commit = async () => {
     if (!canSave) return false;
-    const ok = saveEntry({ ...entry, recordedBy: user?.name });
-    if (ok) setJustSaved(true);
-    return ok;
+    setSaving(true);
+    setSaveError("");
+    const result = await saveEntry({ ...entry, version: stored?.version });
+    setSaving(false);
+    if (result.ok) {
+      setJustSaved(true);
+      return true;
+    }
+    /* On a conflict the store has already swapped in the other person's day,
+       so the form now shows their figures; say what happened. */
+    setSaveError(
+      result.conflict
+        ? "Someone else saved this day while you were editing. Their figures are showing now — make your change again on top of them."
+        : result.error
+    );
+    return false;
   };
 
-  const saveAndNext = () => {
-    if (commit()) moveTo({ branchId, date: stepWorkingDay(date, 1) });
+  const saveAndNext = async () => {
+    if (await commit()) moveTo({ branchId, date: stepWorkingDay(date, 1) });
   };
 
   const revert = () => {
@@ -463,14 +517,13 @@ export default function DailyEntry({
     }
   };
 
-  /* The week strip and the "next missing" shortcut both read this branch's book. */
-  const week = weekAround(date);
-  const statusOf = (d: string) =>
-    !isBlank(ledger.entries[entryKey(branchId, d)])
-      ? "done"
-      : d <= today
-        ? "missing"
-        : "ahead";
+  /* The week strip and the "next missing" shortcut both read this branch's
+     book. A day whose month hasn't arrived yet shows as neither. */
+  const statusOf = (d: string) => {
+    const l = ledgerOf[d.slice(0, 7)];
+    if (!l) return "ahead";
+    return !isBlank(l.entries[entryKey(branchId, d)]) ? "done" : d <= today ? "missing" : "ahead";
+  };
   const month = parseDateKey(date);
   const firstMissing = workingDays(month.getFullYear(), month.getMonth()).find(
     (d) => d <= today && d !== date && statusOf(d) === "missing"
@@ -484,10 +537,20 @@ export default function DailyEntry({
         <button
           onClick={saveAndNext}
           disabled={!canSave}
+          aria-busy={saving}
           className={`${PRIMARY} ${stack ? "w-full" : "flex-1 px-3"}`}
         >
-          {stack ? "Save & next day" : "Save & next"}
-          <ArrowRight className="w-4 h-4" />
+          {saving ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Saving…
+            </>
+          ) : (
+            <>
+              {stack ? "Save & next day" : "Save & next"}
+              <ArrowRight className="w-4 h-4" />
+            </>
+          )}
         </button>
         <button
           onClick={commit}
@@ -699,7 +762,7 @@ export default function DailyEntry({
               onFocus={(e) => e.target.select()}
               onBlur={() => setRevenue(asText(parseAmount(revenue)))}
               placeholder={readOnly ? "" : "0"}
-              disabled={readOnly}
+              disabled={inputsOff}
               className={`${mono.className} w-full h-14 pl-10 pr-4 text-[22px] rounded-lg border border-amber-border bg-amber-muted/50 text-ink outline-none transition focus:border-amber focus:ring-2 focus:ring-amber-border focus:bg-surface-raised disabled:cursor-not-allowed disabled:bg-surface`}
             />
           </div>
@@ -737,6 +800,16 @@ export default function DailyEntry({
             </span>
           </div>
 
+          {/* Above the buttons: after a conflict the figures have just changed
+              under them, and the reason must be in view. */}
+          {saveError && (
+            <p
+              role="alert"
+              className="mt-4 px-3 py-2 rounded-lg border border-cancelled-border bg-cancelled-bg text-[12px] text-cancelled"
+            >
+              {saveError}
+            </p>
+          )}
           <div className="mt-4">{readOnly ? lockedChip : saveButtons(true)}</div>
 
           {missingNote && (
@@ -744,6 +817,7 @@ export default function DailyEntry({
               Say what the &quot;Others&quot; amount was before saving.
             </p>
           )}
+
           {!readOnly && (
             <div className="mt-3 flex items-center justify-between text-[11px] text-ink-subtle">
               <span className="flex items-center gap-1">
@@ -764,29 +838,38 @@ export default function DailyEntry({
 
       {/* ── RIGHT: the lines of the form, in the paper's order ───────────── */}
       <div className="space-y-4 min-w-0">
-        <LineGroup
-          title="Expenses"
-          lines={expenses}
-          numberOf={numberOf}
-          total={operating}
-          draft={draft}
-          notes={notes}
-          onValue={set}
-          onNote={setNote}
-          disabled={readOnly}
-        />
-        <LineGroup
-          title="Cash movements"
-          explain="Counted in the day's total, but not as money spent — it was lent or taken out."
-          lines={movements}
-          numberOf={numberOf}
-          total={moved}
-          draft={draft}
-          notes={notes}
-          onValue={set}
-          onNote={setNote}
-          disabled={readOnly}
-        />
+        {loading ? (
+          <BookStatus
+            state={book}
+            onRetry={() => reloadMonth(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1)}
+          />
+        ) : (
+          <>
+            <LineGroup
+              title="Expenses"
+              lines={expenses}
+              numberOf={numberOf}
+              total={operating}
+              draft={draft}
+              notes={notes}
+              onValue={set}
+              onNote={setNote}
+              disabled={inputsOff}
+            />
+            <LineGroup
+              title="Cash movements"
+              explain="Counted in the day's total, but not as money spent — it was lent or taken out."
+              lines={movements}
+              numberOf={numberOf}
+              total={moved}
+              draft={draft}
+              notes={notes}
+              onValue={set}
+              onNote={setNote}
+              disabled={inputsOff}
+            />
+          </>
+        )}
       </div>
 
       {/* ── PHONE: totals and save, always to hand ───────────────────────── */}
@@ -814,6 +897,11 @@ export default function DailyEntry({
             Say what the &quot;Others&quot; amount was before saving.
           </p>
         )}
+        {saveError && (
+          <p role="alert" className="mt-1.5 text-[11px] text-cancelled">
+            {saveError}
+          </p>
+        )}
       </div>
 
       {/* ── UNSAVED FIGURES: ask before moving on ────────────────────────── */}
@@ -834,14 +922,21 @@ export default function DailyEntry({
             <div className="mt-5 space-y-2">
               <button
                 autoFocus
-                onClick={() => {
-                  if (commit()) moveTo(pending);
+                onClick={async () => {
+                  if (await commit()) moveTo(pending);
                 }}
                 disabled={!canSave}
+                aria-busy={saving}
                 className={`${PRIMARY} w-full`}
               >
-                Save and go on
+                {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+                {saving ? "Saving…" : "Save and go on"}
               </button>
+              {saveError && (
+                <p role="alert" className="text-[12px] text-cancelled">
+                  {saveError}
+                </p>
+              )}
               {!canSave && missingNote && (
                 <p className="text-[12px] text-cancelled">
                   Can&apos;t save yet — the &quot;Others&quot; amount needs a note.
