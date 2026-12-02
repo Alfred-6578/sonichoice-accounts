@@ -320,7 +320,9 @@ same ledger for sub-components that render only after the screen has waited.
 Months are cached while the tab is open (`lib/resource.ts`), refetched when a
 screen opens on data over 30s old and when the tab comes back into view.
 
-Writes: `saveEntry` (sends the day's `version`; on 409 `version_conflict`
+Enter day also reads its day with `useDay` (`GET /entries/{b}/{d}`) for a
+fresh `version` and the server's own `lockReason`; the month ledger stands in
+until it answers. Writes: `clearEntry` (DELETE, with the version), `saveEntry` (sends the day's `version`; on 409 `version_conflict`
 the cache takes the other clerk's day and the form shows it), `saveSalary`,
 and the admin-only `addCategory`, `updateCategory`, `moveCategory`,
 `setCategoryArchived`, `addBranch`, `renameBranch`, `setBranchActive`. All
@@ -395,8 +397,8 @@ Deliberately left for after the accounting team has seen it:
 - Endpoints the API doc lists as not built yet, which the app does not need
   today: server-side overview / day book / monthly sheet / CSV (the app works
   these out from the month ledger), a day's change history, the audit log,
-  and importing a browser's old localStorage book.
-- Clearing a day (`DELETE /entries/{b}/{d}` exists; there is no button).
+  and importing a browser's old localStorage book (the old localStorage keys are
+  simply deleted on load).
 - Reopening a closed month (decision 7 has no override on purpose).
 - PDF output for printing (CSV export exists).
 - Any tie between the revenue figure and real delivery data.

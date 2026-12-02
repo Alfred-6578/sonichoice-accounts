@@ -30,7 +30,7 @@ import {
   isLocked,
   monthKey,
 } from "./accounting";
-import { Outcome, api, attempt } from "./api";
+import { Outcome, api, attempt, query } from "./api";
 import { Loadable, Resource, resource, useResource } from "./resource";
 import { configReady, today } from "./config";
 import { Branch, Result, currentUserCan, onSessionEnd } from "./directory";
@@ -180,6 +180,56 @@ export function reloadMonth(year: number, month: number) {
   return monthResource(monthKey(year, month)).load();
 }
 
+/* ── one day, read straight from the server ────────────────────────────── */
+
+/** A day as GET /entries/{branch}/{date} describes it. */
+export type Day = {
+  /** Absent when nobody has written the day up. */
+  entry?: Entry;
+  /** The server's word on whether this person can change this day. */
+  editable: boolean;
+  editableUntil: string;
+  lockReason: "sunday" | "month_locked" | "no_permission" | null;
+};
+
+type ApiDay = ApiEntry & {
+  recorded: boolean;
+  editable: boolean;
+  editableUntil: string;
+  lockReason: Day["lockReason"];
+};
+
+const days = new Map<string, Resource<Day>>();
+const dayKey = (branchId: string, date: string) => `${branchId}|${date}`;
+
+function dayResource(branchId: string, date: string): Resource<Day> {
+  const key = dayKey(branchId, date);
+  let r = days.get(key);
+  if (!r) {
+    r = resource(async () => {
+      const raw = await api<ApiDay>("GET", `/entries/${branchId}/${date}`);
+      return {
+        entry: raw.recorded ? toEntry({ ...raw, branchId, date }) : undefined,
+        editable: raw.editable,
+        editableUntil: raw.editableUntil,
+        lockReason: raw.lockReason,
+      };
+    });
+    days.set(key, r);
+  }
+  return r;
+}
+
+/**
+ * One day, fetched when the form opens it. The month ledger can be half a
+ * minute old; the form needs the day's current version and the server's own
+ * answer on whether it can be changed (Sunday, closed month, no permission).
+ */
+export const useDay = (branchId: string, date: string): Loadable<Day> =>
+  useResource(dayResource(branchId, date));
+
+export const reloadDay = (branchId: string, date: string) => dayResource(branchId, date).load();
+
 /** After a change that reshapes every month (a line renamed or archived). */
 function invalidateAllMonths() {
   for (const [key, r] of months) {
@@ -234,7 +284,7 @@ export function useCategories(): Loadable<Category[]> {
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
-    for (const r of [...months.values(), branchesResource, categoriesResource])
+    for (const r of [...months.values(), ...days.values(), branchesResource, categoriesResource])
       if (r.hasListeners()) r.load();
   });
 }
@@ -242,6 +292,7 @@ if (typeof document !== "undefined") {
 /* Signing out must not leave one person's book in memory for the next. */
 function forgetBook() {
   months.clear();
+  days.clear();
   branchesResource.invalidate();
   categoriesResource.invalidate();
 }
@@ -264,6 +315,7 @@ export type SaveOutcome =
       field?: string;
     };
 
+/** Keeps the month ledger and the single-day cache in step with the server. */
 function putEntryInCache(entry: Entry) {
   const r = months.get(entry.date.slice(0, 7));
   r?.update((book) => ({
@@ -273,6 +325,41 @@ function putEntryInCache(entry: Entry) {
       entries: { ...book.ledger.entries, [`${entry.branchId}|${entry.date}`]: entry },
     },
   }));
+  days.get(dayKey(entry.branchId, entry.date))?.update((day) => ({ ...day, entry }));
+}
+
+function dropEntryFromCache(branchId: string, date: string) {
+  months.get(date.slice(0, 7))?.update((book) => {
+    const entries = { ...book.ledger.entries };
+    delete entries[`${branchId}|${date}`];
+    return { ...book, ledger: { ...book.ledger, entries } };
+  });
+  days.get(dayKey(branchId, date))?.update((day) => ({ ...day, entry: undefined }));
+}
+
+/** What a refused save or clear means for the caches, and for the screen. */
+function refused(
+  result: Extract<Outcome<unknown>, { ok: false }>,
+  branchId: string,
+  date: string
+): SaveOutcome {
+  if (result.code === "version_conflict") {
+    /* The other person's day is in the answer: take it, so the form shows it. */
+    const current = result.details.current as (ApiEntry & { recorded?: boolean }) | undefined;
+    if (current && current.recorded !== false) putEntryInCache(toEntry({ ...current, branchId, date }));
+    else if (current) dropEntryFromCache(branchId, date);
+    else {
+      monthResource(date.slice(0, 7)).invalidate();
+      dayResource(branchId, date).invalidate();
+    }
+    return { ok: false, error: result.error, conflict: true };
+  }
+  /* The month closed while the form was open: fetch the lock state again. */
+  if (result.code === "month_locked") {
+    monthResource(date.slice(0, 7)).invalidate();
+    dayResource(branchId, date).invalidate();
+  }
+  return { ok: false, error: result.error, field: result.field };
 }
 
 /**
@@ -300,15 +387,26 @@ export async function saveEntry(entry: Entry): Promise<SaveOutcome> {
     putEntryInCache(toEntry(result.data));
     return { ok: true };
   }
-  if (result.code === "version_conflict") {
-    const current = result.details.current as ApiEntry | undefined;
-    if (current) putEntryInCache(toEntry({ ...current, branchId: entry.branchId, date: entry.date }));
-    else monthResource(entry.date.slice(0, 7)).invalidate();
-    return { ok: false, error: result.error, conflict: true };
+  return refused(result, entry.branchId, entry.date);
+}
+
+/** Empties a written-up day. `version` is the one the screen is showing. */
+export async function clearEntry(
+  branchId: string,
+  date: string,
+  version: number | undefined
+): Promise<SaveOutcome> {
+  if (isLocked(date, today())) return fail("This month is closed.");
+  if (!currentUserCan("edit-book")) return fail("Your account can't change the book.");
+  const result = await attempt(
+    "DELETE",
+    `/entries/${branchId}/${date}${query({ version })}`
+  );
+  if (result.ok) {
+    dropEntryFromCache(branchId, date);
+    return { ok: true };
   }
-  /* The month closed while the form was open: fetch the lock state again. */
-  if (result.code === "month_locked") monthResource(entry.date.slice(0, 7)).invalidate();
-  return { ok: false, error: result.error, field: result.field };
+  return refused(result, branchId, date);
 }
 
 /** `month` is YYYY-MM. Send 0 to clear. */

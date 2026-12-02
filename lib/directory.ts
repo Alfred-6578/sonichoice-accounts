@@ -264,6 +264,30 @@ export async function changePassword(current: string, next: string): Promise<Res
   return result.ok ? OK : fail(result.error);
 }
 
+/* Earlier builds kept the whole book, staff and a sign-in in this browser.
+   Nothing reads them any more; remove them so a demo book can't linger on a
+   shared office computer. */
+if (typeof window !== "undefined") {
+  try {
+    for (const key of [
+      "sonichoice.accounting.v1",
+      "sonichoice.accounts.users.v1",
+      "sonichoice.accounts.branches.v1",
+      "sonichoice.accounts.session.v1",
+    ])
+      window.localStorage.removeItem(key);
+  } catch {
+    /* Storage blocked (private window): nothing there to clean. */
+  }
+}
+
+/** Signs every other browser out and keeps this one. */
+export async function signOutOtherDevices(): Promise<Result> {
+  if (!currentUser()) return fail("You are signed out.");
+  const result = await attempt("POST", "/auth/logout-others");
+  return result.ok ? OK : fail(result.error);
+}
+
 /* ── staff (admins only) ───────────────────────────────────────────────── */
 
 /* The server enforces the rules that keep the book manageable (never
