@@ -64,3 +64,21 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Wide tables on phones: the first cell of every row (the date, the
+   category) stays at the left edge while the figures scroll under it, so you
+   never lose track of which row you are reading. Put on the element whose
+   children are the rows; each row needs a solid background to inherit, and
+   px-4 padding, which the cell reaches back over. */
+.pin-rows > * > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  background-color: inherit;
+  margin-left: -1rem;
+  padding-left: 1rem;
+  box-shadow: 6px 0 6px -6px rgb(17 24 39 / 0.12);
+}

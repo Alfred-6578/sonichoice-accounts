@@ -11,7 +11,9 @@ list, nothing else. Do not import from, or couple this to, the other project.
 
 Status: **first working iteration, built to be shown to the accounting team so
 they can say what is wrong with it.** Sign-in, roles, staff and branch
-management were added on 26 Nov 2026 as a browser-only demo. The details of how they work are still
+management were added on 26 Nov 2026; since 1 Dec 2026 everything is read
+from and written to the accounts API (a separate backend, see "The API"
+below). The details of how roles and the month lock should work are still
 partly unknown. Expect requirements to change after they see it.
 
 ---
@@ -155,20 +157,22 @@ questioned, or be reversed on purpose — not drifted away from.
 7. **A month can be edited until seven days after it ends, then it is closed
    to everybody.** *Dev note:* November 2026 is editable through 7 December
    and closed from 8 December — the rule is `today > lastDayOfMonth + 7`,
-   compared as `YYYY-MM-DD` strings in the user's local time. It lives in
-   `lib/accounting.ts` (`EDIT_GRACE_DAYS`, `editDeadline`, `isLocked`) and is
-   enforced twice: the screens go read-only (Enter day, salary on the monthly
-   sheet), and `saveEntry` / `saveSalary` in `lib/store.ts` refuse the write
-   regardless. Admins are not exempt; there is no reopen. It covers salary
-   too, keyed off the month's first day. When a backend exists the check
-   must move server-side and use the server's date — today a user can dodge it
-   by changing their device clock. Asked for by the product owner on
-   26 Nov 2026; the length is not yet confirmed with the accounting team.
+   compared as `YYYY-MM-DD` strings on the Lagos calendar. **The server
+   enforces it** (a write to a closed month gets 423 `month_locked`) using
+   its own date. The app mirrors it so screens can go read-only at once:
+   `lib/accounting.ts` (`EDIT_GRACE_DAYS`, `editDeadline`, `isLocked`) with
+   "today" from `useToday()` in `lib/config.ts`, which is the server's date
+   from `GET /config`, never the device clock. Admins are not exempt; there
+   is no reopen. It covers salary too, keyed off the month's first day. Asked
+   for by the product owner on 26 Nov 2026; the length is not yet confirmed
+   with the accounting team.
 
 8. **Three roles.** Admin (everything, plus Staff and Branches), Accountant
    (enters days and salary, reads all books), Viewer (reads and exports,
-   changes nothing). Permissions live in `GRANTS` in `lib/directory.ts`;
-   check them with `can(user, permission)`, never by comparing role names.
+   changes nothing). The server decides permissions and sends them with the
+   signed-in user (`permissions` on `GET /me`); check them with
+   `can(user, permission)`, never by comparing role names. `GRANTS` in
+   `lib/directory.ts` only fills in for staff rows that carry none.
    Nav links a role cannot use are hidden, not shown and refused. Staff are
    switched off, never deleted, so `recordedBy` on old entries still names a
    real person; the last active admin cannot be demoted or switched off.
@@ -179,8 +183,7 @@ questioned, or be reversed on purpose — not drifted away from.
    deleted: archived ones leave Enter day, but `branchesForMonth` still
    includes any archived branch with figures in that month, so closing a
    branch never changes an old month's totals. Read branches with
-   `useBranches()`; `SEED_BRANCHES` in `data/demo.ts` is only the first-run
-   list.
+   `useBranches()` from `lib/store.ts`.
 
 10. **The expense lines are data too, kept on the Ledger** (`ledger.categories`),
     because they are the book's chart of accounts and travel with it. Admins
@@ -192,9 +195,9 @@ questioned, or be reversed on purpose — not drifted away from.
     figures do not move. New lines go at the foot of their own group, so cash
     movements stay last. Month views list lines via `categoriesForMonth`
     (open lines plus archived ones with figures that month); Enter day uses
-    `categoriesForEntry`. `DEFAULT_CATEGORIES` is only the first-run list, and
-    a saved book without its own list is given it when read. Agreed with the
-    product owner on 26 Nov 2026.
+    `categoriesForEntry`. The server holds the list; `DEFAULT_CATEGORIES` is
+    only the original sixteen, kept for reference and as the empty ledger's
+    placeholder. Agreed with the product owner on 26 Nov 2026.
 
 11. **Sunday cannot be written up.** The day arrows on Enter day skip it, and a
     Sunday picked from the date picker is read-only with a nudge to Saturday or
@@ -226,29 +229,31 @@ components/
   Sidebar.tsx             dark nav rail, role-filtered links, signed-in user,
                           cross-link to the inventory app
   shared.tsx              fonts, CARD/LABEL classes, MonthNav, BranchTabs,
-                          Figure, PageTitle
+                          Figure, PageTitle, BookStatus (loading / retry),
+                          useOpeningMonth
   Overview.tsx            month at a glance, outstanding days, spend bars
   DailyEntry.tsx          the only screen anybody types into: sticky context
                           column + numbered lines on desktop, save bar on
                           phone; Enter walks the form; asks before dropping
                           unsaved figures
   DayBook.tsx             sheet 2, per branch or all three side by side
-  MonthlySummary.tsx      sheet 3, by week or by branch, plus salary
+  MonthlySummary.tsx      sheet 3, by week or by branch, plus salary (saved
+                          with its own button)
   Reports.tsx             CSV export of both sheets
   Settings.tsx            chart of accounts (editable by admins), branches
-                          link, demo data reset
+                          link
   Profile.tsx             own details, password, what your role allows
   Staff.tsx               add people, set roles, reset passwords, switch off
   Branches.tsx            add, rename, archive branches
 lib/
   accounting.ts           THE MODEL — categories, dates, week maths, totals,
                           the edit deadline. Pure: no I/O, no React.
-  store.ts                where the book lives (localStorage, for now)
-  directory.ts            staff, roles, branches, the session (localStorage)
-  persist.ts              the localStorage + subscribe helper directory uses
-  password.ts             salted SHA-256 for the demo (not real security)
-data/
-  demo.ts                 seed branches, demo accounts, the sample month
+  api.ts                  the only fetch: CSRF header, ApiError, attempt()
+  config.ts               GET /config; useToday() — the server's date
+  resource.ts             small per-resource cache behind the hooks
+  store.ts                the book, branches and expense lines (API)
+  directory.ts            the session, profile, staff, roles (API)
+next.config.ts            passes /api/v1/* through to the accounts API
 ```
 
 ### The model, `lib/accounting.ts`
@@ -274,37 +279,67 @@ Read this first when changing anything. It holds:
   a component.
 - `formatNaira`, `formatShort`, `parseAmount`.
 
+### The API
+
+The backend is a separate service: `https://accounts-api.sonichoicelogistics.com/api/v1`,
+documented in the backend's "Sonichoice Accounts API" page (endpoints, shapes,
+error codes). The browser never calls that host. It calls `/api/v1/...` on
+this app's own origin and `next.config.ts` rewrites it there — so the session
+cookie is first-party and no origin needs adding to the API's CORS list. Set
+`ACCOUNTS_API_URL` to point elsewhere (read at start-up and build time, so
+restart or redeploy after changing it).
+
+`next.config.ts` also raises Node's per-address connect window to 2s: on
+NAT64 networks the API is only reachable over IPv6, slowly, and the 250ms
+default made the proxy time out though curl worked.
+
+Rules for talking to it:
+
+- **Only `lib/api.ts` calls `fetch`.** `api()` throws `ApiError` (with the
+  server's `code`, `field`, `details`); `attempt()` never throws and returns
+  `{ ok, data } | { ok: false, error, code, field, details }`. Show the
+  server's `message` as it is; branch on `code`, never on the message.
+- **Screens never call the API.** They use the hooks and functions in
+  `lib/store.ts` and `lib/directory.ts`, which return `Result` with a
+  sentence fit to show. The browser still checks the obvious mistakes first
+  so the answer is instant; the server checks everything again.
+- Any 401 from any call ends the session (`onSignedOut`) and the shell sends
+  the person to sign in. Signing out drops every cached month and list.
+
 ### The store, `lib/store.ts`
 
-`localStorage`, under `sonichoice.accounting.v1`, exposed through
-`useLedger()` (a `useSyncExternalStore` subscription), `saveEntry`,
-`saveSalary`, `resetLedger`, and the admin-only `addCategory`,
-`updateCategory`, `moveCategory`, `setCategoryArchived`. The two book writes
-return `false` and do nothing for a closed month or an account without
-`edit-book`.
+The book, a month at a time: `useMonthBook(year, month)` returns
+`{ status: "loading" | "ready" | "error", data?: { ledger, editable,
+editableUntil, lockReason } }`, where `ledger` is exactly the `Ledger` shape
+the model takes (from `GET /months/{m}/ledger`, nulls normalised). A month is
+not "ready" until the branch list is too, because every view lays figures out
+by branch. Screens show `BookStatus` until `data` is there — never zeros,
+which would read as days nobody wrote up. `useLedger(year, month)` is the
+same ledger for sub-components that render only after the screen has waited.
+
+Months are cached while the tab is open (`lib/resource.ts`), refetched when a
+screen opens on data over 30s old and when the tab comes back into view.
+
+Enter day also reads its day with `useDay` (`GET /entries/{b}/{d}`) for a
+fresh `version` and the server's own `lockReason`; the month ledger stands in
+until it answers. Writes: `clearEntry` (DELETE, with the version), `saveEntry` (sends the day's `version`; on 409 `version_conflict`
+the cache takes the other clerk's day and the form shows it), `saveSalary`,
+and the admin-only `addCategory`, `updateCategory`, `moveCategory`,
+`setCategoryArchived`, `addBranch`, `renameBranch`, `setBranchActive`. All
+async. After a write the cache holds what the server kept, not what was
+typed. Also `useBranches()`, `useBranchesLoaded()`, `useCategories()`.
 
 ### The directory, `lib/directory.ts`
 
-Staff, branches and the session, each its own localStorage key
-(`sonichoice.accounts.users.v1`, `.branches.v1`, `.session.v1`). Changes go
-through functions that validate and return `{ ok } | { ok: false, error }`
-with a sentence fit to show the user. `useCurrentUser()` is `undefined`
-while loading and `null` when signed out — the shell waits on the first and
-redirects on the second.
+The session, your own profile and staff. `useCurrentUser()` asks
+`GET /me`: `undefined` while asking, `null` when signed out — the shell waits
+on the first and redirects on the second — and `useSessionUnreachable()`
+tells "can't reach the server" apart from "signed out". `signIn`, `signOut`,
+`updateProfile`, `changePassword`, `useUsers`, `addUser`, `setRole`,
+`setUserActive`, `resetPassword`; all async, all `Result`.
 
-**Sign-in is a demo, not security.** Accounts and passwords live in the
-browser; anyone with devtools can edit them. Passwords are salted SHA-256
-(written out in `lib/password.ts` because `crypto.subtle` does not exist over
-plain http, which is how phones reach the dev server). The demo accounts —
-one per role, password `sonichoice123` — are listed on the sign-in page; that
-panel goes when there is a backend.
-
-**There is no backend yet.** No accounting API exists. That is deliberate for
-now: it makes the thing demonstrable today, and every write already goes
-through one module, so pointing it at a real service later is a change to this
-file and nothing above it. `data/demo.ts` seeds November 2026 up to the 21st
-from a fixed seed, so the same figures come up at every demo and the gaps after
-the 21st show off the missing-days flag.
+There are no demo accounts. The first admin is created on the server; everyone
+else is added from Staff.
 
 ---
 
@@ -359,8 +394,11 @@ that imports `lib/accounting.ts` and prints the week blocks for several months
 
 Deliberately left for after the accounting team has seen it:
 
-- Any backend. Sign-in, roles and staff exist but only in the browser, so
-  each device has its own accounts and its own book.
+- Endpoints the API doc lists as not built yet, which the app does not need
+  today: server-side overview / day book / monthly sheet / CSV (the app works
+  these out from the month ledger), a day's change history, the audit log,
+  and importing a browser's old localStorage book (the old localStorage keys are
+  simply deleted on load).
 - Reopening a closed month (decision 7 has no override on purpose).
 - PDF output for printing (CSV export exists).
 - Any tie between the revenue figure and real delivery data.

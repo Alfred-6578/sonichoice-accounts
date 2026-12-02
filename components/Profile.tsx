@@ -7,7 +7,6 @@
 
 import { useState } from "react";
 import { Check, Loader2, LogOut, X } from "lucide-react";
-import { MIN_PASSWORD } from "@/lib/password";
 import {
   Permission,
   ROLES,
@@ -15,7 +14,9 @@ import {
   can,
   changePassword,
   signOut,
+  signOutOtherDevices,
   updateProfile,
+  MIN_PASSWORD,
 } from "@/lib/directory";
 import {
   Avatar,
@@ -196,6 +197,42 @@ function Password() {
   );
 }
 
+function OtherDevices() {
+  const [message, setMessage] = useState<{ error?: string; success?: string }>({});
+  const [busy, setBusy] = useState(false);
+
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    const result = await signOutOtherDevices();
+    setBusy(false);
+    setMessage(
+      result.ok
+        ? { success: "Every other device is signed out. This one stays signed in." }
+        : { error: result.error }
+    );
+  };
+
+  return (
+    <div className={`${CARD} p-5`}>
+      <h2 className={`${syne.className} text-base font-bold text-ink`}>Other devices</h2>
+      <p className="text-[13px] text-ink-muted mt-0.5 mb-4">
+        Signed in on a shared computer or a lost phone? This signs you out everywhere
+        except here.
+      </p>
+      <div className="flex flex-col-reverse tny:flex-row tny:items-center gap-3">
+        <div className="flex-1">
+          <FormMessage {...message} />
+        </div>
+        <button type="button" onClick={run} disabled={busy} aria-busy={busy} className={SECONDARY}>
+          {busy && <Loader2 className="w-4 h-4 animate-spin" />}
+          {busy ? "Signing out…" : "Sign out other devices"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function Profile({ user }: { user: User }) {
   /* Counted by the server against the person, not the name, so a rename
      doesn't reset it. */
@@ -231,6 +268,7 @@ export default function Profile({ user }: { user: User }) {
 
           <Details key={`${user.id}|${user.name}|${user.email}`} user={user} />
           <Password />
+          <OtherDevices />
         </div>
 
         {/* WHAT YOUR ROLE ALLOWS */}

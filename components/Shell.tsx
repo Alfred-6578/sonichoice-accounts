@@ -88,7 +88,11 @@ export default function AccountingShell({
         <div className={`${syne.className} flex-1 text-sm font-bold text-ink truncate`}>
           Sonichoice Accounts
         </div>
-        <Link href="/profile" aria-label="Your profile" className="shrink-0">
+        <Link
+          href="/profile"
+          aria-label="Your profile"
+          className="shrink-0 w-11 h-11 -mr-1 flex items-center justify-center"
+        >
           <Avatar name={user.name} size="sm" />
         </Link>
       </header>

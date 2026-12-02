@@ -71,6 +71,12 @@ const Amount = ({
 );
 
 /** One branch down the page: the readable view, and the one a phone can hold. */
+/* Date, revenue, expenses, balance — and on wider screens a column for the
+   row's arrow. A phone drops the arrow (the whole row is the link) to give
+   seven-figure totals room at 360px. */
+const COLS =
+  "grid-cols-[minmax(0,1fr)_repeat(3,minmax(74px,1fr))] sm:grid-cols-[1fr_repeat(3,minmax(84px,1fr))_16px] gap-1.5 sm:gap-2";
+
 function SingleBranch({ rows, branchId }: { rows: DayRow[]; branchId: string }) {
   const blocks = groupByWeek(rows);
   const grand = blocks.reduce(
@@ -84,12 +90,12 @@ function SingleBranch({ rows, branchId }: { rows: DayRow[]; branchId: string }) 
 
   return (
     <div className={CARD}>
-      <div className="grid grid-cols-[1fr_repeat(3,minmax(84px,1fr))_16px] gap-2 px-4 py-2.5 border-b border-border bg-surface rounded-t-xl">
+      <div className={`grid ${COLS} px-4 py-2.5 border-b border-border bg-surface rounded-t-xl`}>
         <div className={LABEL}>Date</div>
         <div className={`${LABEL} text-right`}>Revenue</div>
         <div className={`${LABEL} text-right`}>Expenses</div>
         <div className={`${LABEL} text-right`}>Balance</div>
-        <div />
+        <div className="hidden sm:block" />
       </div>
 
       {blocks.map((block) => (
@@ -106,7 +112,7 @@ function SingleBranch({ rows, branchId }: { rows: DayRow[]; branchId: string }) 
                 key={row.date}
                 href={dayHref(branchId, row.date)}
                 aria-label={`Open ${dayNumber(row.date)}`}
-                className={`group grid grid-cols-[1fr_repeat(3,minmax(84px,1fr))_16px] gap-2 px-4 py-2.5 border-b border-border items-center transition hover:bg-amber-muted/60 focus-visible:bg-amber-muted outline-none ${
+                className={`group grid ${COLS} px-4 py-2.5 border-b border-border items-center transition hover:bg-amber-muted/60 focus-visible:bg-amber-muted outline-none ${
                   blank ? "bg-surface/40" : ""
                 }`}
               >
@@ -135,12 +141,12 @@ function SingleBranch({ rows, branchId }: { rows: DayRow[]; branchId: string }) 
                     tone={balance < 0 ? "bad" : "good"}
                   />
                 </div>
-                <ChevronRight className="w-4 h-4 text-ink-subtle opacity-40 group-hover:opacity-100 transition" />
+                <ChevronRight className="hidden sm:block w-4 h-4 text-ink-subtle opacity-40 group-hover:opacity-100 transition" />
               </Link>
             );
           })}
 
-          <div className="grid grid-cols-[1fr_repeat(3,minmax(84px,1fr))_16px] gap-2 px-4 py-2.5 border-b border-border bg-amber-muted/50">
+          <div className={`grid ${COLS} px-4 py-2.5 border-b border-border bg-amber-muted/50`}>
             <div className={`${syne.className} text-[12px] font-bold text-ink`}>
               Total for week {block.week}
             </div>
@@ -153,29 +159,29 @@ function SingleBranch({ rows, branchId }: { rows: DayRow[]; branchId: string }) 
             <div className="text-right">
               <Amount value={block.balance} tone={block.balance < 0 ? "bad" : "good"} />
             </div>
-            <div />
+            <div className="hidden sm:block" />
           </div>
         </div>
       ))}
 
-      <div className="grid grid-cols-[1fr_repeat(3,minmax(84px,1fr))_16px] gap-2 px-4 py-3 bg-ink rounded-b-xl">
+      <div className={`grid ${COLS} px-4 py-3 bg-ink rounded-b-xl`}>
         <div className={`${syne.className} text-[12px] font-bold text-white`}>
           Grand total
         </div>
-        <div className={`${mono.className} text-[13px] text-white text-right`}>
+        <div className={`${mono.className} text-[12px] sm:text-[13px] text-white text-right`}>
           {formatNaira(grand.revenue)}
         </div>
-        <div className={`${mono.className} text-[13px] text-white text-right`}>
+        <div className={`${mono.className} text-[12px] sm:text-[13px] text-white text-right`}>
           {formatNaira(grand.expenses)}
         </div>
         <div
-          className={`${mono.className} text-[13px] text-right ${
+          className={`${mono.className} text-[12px] sm:text-[13px] text-right ${
             grand.balance < 0 ? "text-cancelled" : "text-amber"
           }`}
         >
           {formatNaira(grand.balance)}
         </div>
-        <div />
+        <div className="hidden sm:block" />
       </div>
     </div>
   );
@@ -204,7 +210,7 @@ function AllBranches({
 
   return (
     <div className={`${CARD} overflow-x-auto`}>
-      <div style={{ minWidth: 100 + branches.length * 230 }}>
+      <div className="pin-rows" style={{ minWidth: 100 + branches.length * 230 }}>
         <div
           className="grid gap-2 px-4 py-2 border-b border-border bg-surface rounded-t-xl"
           style={{ gridTemplateColumns: cols }}
@@ -221,7 +227,7 @@ function AllBranches({
         </div>
 
         <div
-          className="grid gap-2 px-4 py-1.5 border-b border-border bg-surface/60"
+          className="grid gap-2 px-4 py-1.5 border-b border-border bg-surface"
           style={{ gridTemplateColumns: cols }}
         >
           <div />
@@ -237,10 +243,10 @@ function AllBranches({
         {dates.map((row, i) => (
           <div
             key={row.date}
-            className="grid gap-2 px-4 py-2 border-b border-border items-center"
+            className="grid gap-2 px-4 py-1 border-b border-border items-center bg-surface-raised"
             style={{ gridTemplateColumns: cols }}
           >
-            <div className="flex items-center gap-1.5">
+            <div className="gap-1.5">
               <span className={`${mono.className} text-[12px] text-ink`}>
                 {dayNumber(row.date)}
               </span>
@@ -255,7 +261,7 @@ function AllBranches({
                   key={branch.id}
                   href={dayHref(branch.id, row.date)}
                   aria-label={`Open ${branch.short}, ${dayNumber(row.date)}`}
-                  className="col-span-3 grid grid-cols-3 gap-2 -my-1 py-1 rounded-md transition hover:bg-amber-muted focus-visible:bg-amber-muted outline-none"
+                  className="col-span-3 grid grid-cols-3 gap-2 items-center min-h-11 rounded-md transition hover:bg-amber-muted focus-visible:bg-amber-muted outline-none"
                 >
                   <div className="text-right">
                     <Amount value={entry?.revenue || 0} blank={blank} />
@@ -318,9 +324,12 @@ export default function DayBook() {
   const book = useMonthBook(year, month);
   const ledger = useLedger(year, month);
   const branches = branchesForMonth(useBranches(), ledger, year, month);
-  const [picked, setBranchId] = useState(branches[0]?.id || "all");
+  /* Opens on the first branch, as it always has: the branch list arrives
+     after the first render, so "nothing picked" means "the first one". */
+  const [picked, setBranchId] = useState<string | null>(null);
+  const wanted = picked ?? branches[0]?.id ?? "all";
   /* A branch archived before this month is not in its book; fall back to all. */
-  const branchId = picked === "all" || branches.some((b) => b.id === picked) ? picked : "all";
+  const branchId = wanted === "all" || branches.some((b) => b.id === wanted) ? wanted : "all";
 
   const all = branchId === "all";
   const summary = all

@@ -70,7 +70,7 @@ function ByWeek({ branchId, year, month }: { branchId: string; year: number; mon
 
   return (
     <div className={`${CARD} overflow-x-auto`}>
-      <div className="min-w-[620px]">
+      <div className="pin-rows min-w-[620px]">
         <div
           className="grid gap-2 px-4 py-2.5 border-b border-border bg-surface rounded-t-xl"
           style={{ gridTemplateColumns: cols }}
@@ -88,15 +88,15 @@ function ByWeek({ branchId, year, month }: { branchId: string; year: number; mon
           <div
             key={c.id}
             className={`grid gap-2 px-4 py-2.5 border-b border-border items-center ${
-              c.kind === "cash-movement" ? "bg-surface/50" : ""
+              c.kind === "cash-movement" ? "bg-surface" : "bg-surface-raised"
             }`}
             style={{ gridTemplateColumns: cols }}
           >
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="gap-2 min-w-0">
               <span className={`${mono.className} text-[11px] text-ink-subtle w-4 shrink-0`}>
                 {i + 1}
               </span>
-              <span className="text-[13px] text-ink truncate">{c.label}</span>
+              <span className="text-[13px] leading-snug text-ink">{c.label}</span>
             </div>
             {table[c.id].map((amount, w) => (
               <Cell key={w} value={amount} />
@@ -107,7 +107,7 @@ function ByWeek({ branchId, year, month }: { branchId: string; year: number; mon
 
         {/* SUBTOTALS */}
         <div
-          className="grid gap-2 px-4 py-2.5 border-b border-border bg-amber-muted/50"
+          className="grid gap-2 px-4 py-2.5 border-b border-border bg-amber-muted"
           style={{ gridTemplateColumns: cols }}
         >
           <div className={`${syne.className} text-[12px] font-bold text-ink`}>
@@ -179,7 +179,7 @@ function ByBranch({
 
   return (
     <div className={`${CARD} overflow-x-auto`}>
-      <div style={{ minWidth: 260 + branches.length * 100 }}>
+      <div className="pin-rows" style={{ minWidth: 260 + branches.length * 100 }}>
         <div
           className="grid gap-2 px-4 py-2.5 border-b border-border bg-surface rounded-t-xl"
           style={{ gridTemplateColumns: cols }}
@@ -199,15 +199,15 @@ function ByBranch({
             <div
               key={c.id}
               className={`grid gap-2 px-4 py-2.5 border-b border-border items-center ${
-                c.kind === "cash-movement" ? "bg-surface/50" : ""
+                c.kind === "cash-movement" ? "bg-surface" : "bg-surface-raised"
               }`}
               style={{ gridTemplateColumns: cols }}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="gap-2 min-w-0">
                 <span className={`${mono.className} text-[11px] text-ink-subtle w-4 shrink-0`}>
                   {i + 1}
                 </span>
-                <span className="text-[13px] text-ink truncate">{c.label}</span>
+                <span className="text-[13px] leading-snug text-ink">{c.label}</span>
               </div>
               {across.map((amount, idx) => (
                 <Cell key={idx} value={amount} />

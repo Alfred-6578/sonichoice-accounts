@@ -30,6 +30,7 @@ import {
   Loader2,
   Lock,
   RotateCcw,
+  Trash2,
 } from "lucide-react";
 import {
   Category,
@@ -54,13 +55,22 @@ import {
   weekdayLetter,
   workingDays,
 } from "@/lib/accounting";
-import { reloadBranches, reloadMonth, saveEntry, useBranchesLoaded, useMonthBookOf } from "@/lib/store";
+import {
+  clearEntry,
+  reloadBranches,
+  reloadMonth,
+  saveEntry,
+  useBranchesLoaded,
+  useDay,
+  useMonthBookOf,
+} from "@/lib/store";
 import { useToday } from "@/lib/config";
 import { Branch, branchShort, can, roleLabel, useCurrentUser } from "@/lib/directory";
 import {
   BookStatus,
   BranchTabs,
   CARD,
+  DANGER,
   LABEL,
   PRIMARY,
   SECONDARY,
@@ -153,19 +163,19 @@ function AmountRow({
         aria-hidden
         className="absolute left-0 inset-y-0 w-[3px] bg-amber opacity-0 group-focus-within:opacity-100 transition"
       />
-      <div className="flex items-center gap-3 pl-3 pr-3 tny:pr-4 py-2">
+      <div className="flex items-center gap-2 tny:gap-3 pl-3 pr-3 tny:pr-4 py-2">
         <span
-          className={`${mono.className} w-6 shrink-0 text-right text-[12px] ${
+          className={`${mono.className} w-5 tny:w-6 shrink-0 text-right text-[12px] ${
             filled ? "text-amber-hover" : "text-ink-subtle"
           }`}
         >
           {number}
         </span>
 
-        <label htmlFor={id} className="min-w-0 flex-1 flex items-center gap-3 cursor-pointer">
+        <label htmlFor={id} className="min-w-0 flex-1 flex items-center gap-2 tny:gap-3 cursor-pointer">
           <span className="min-w-0">
             <span
-              className={`block text-[15px] leading-snug truncate ${
+              className={`block text-[15px] leading-snug sm:truncate ${
                 filled ? "text-ink font-medium" : "text-ink-secondary"
               }`}
             >
@@ -176,7 +186,7 @@ function AmountRow({
                 </span>
               )}
             </span>
-            {sub && <span className="block text-[12px] text-ink-subtle truncate">{sub}</span>}
+            {sub && <span className="block text-[12px] text-ink-subtle sm:truncate">{sub}</span>}
           </span>
           <span
             aria-hidden
@@ -204,7 +214,7 @@ function AmountRow({
             onBlur={() => onValue(asText(parseAmount(value)))}
             placeholder={disabled ? "" : "0"}
             disabled={disabled}
-            className={`${mono.className} w-[128px] tny:w-[156px] h-11 pl-7 pr-3 text-base text-right rounded-lg border outline-none transition focus:border-amber focus:ring-2 focus:ring-amber-border focus:bg-surface-raised disabled:cursor-not-allowed ${
+            className={`${mono.className} w-[116px] tny:w-[156px] h-11 pl-7 pr-3 text-base text-right rounded-lg border outline-none transition focus:border-amber focus:ring-2 focus:ring-amber-border focus:bg-surface-raised disabled:cursor-not-allowed ${
               filled
                 ? "border-amber-border bg-surface-raised text-ink font-medium"
                 : "border-border bg-surface text-ink-muted"
@@ -334,7 +344,13 @@ function DayForm({
   const book = useMonthBookOf(date);
   const weekStart = useMonthBookOf(week[0]);
   const weekEnd = useMonthBookOf(week[5]);
+  /* The month supplies the lines and the week strip; the day itself is asked
+     of the server, so its version and lock are as fresh as they can be. */
+  const day = useDay(branchId, date);
   const loading = !book.data;
+  /* The month's copy of the day shows while the day's own answer is on its
+     way, but nothing can be typed or saved over it until that answer is here. */
+  const dayPending = !day.data && day.status === "loading";
   const ledger = book.data?.ledger;
   const ledgerOf: Record<string, Ledger | undefined> = {
     [week[0].slice(0, 7)]: weekStart.data?.ledger,
@@ -351,6 +367,7 @@ function DayForm({
   const [saveError, setSaveError] = useState("");
   /** Where someone asked to go while holding unsaved figures. */
   const [pending, setPending] = useState<Target | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const formRef = useRef<HTMLDivElement>(null);
 
@@ -360,7 +377,8 @@ function DayForm({
     ? open
     : [...open, ...branches.filter((b) => b.id === branchId)];
 
-  const stored = ledger?.entries[entryKey(branchId, date)];
+  /* If the single-day call fails, the month's copy stands in. */
+  const stored = day.data ? day.data.entry : ledger?.entries[entryKey(branchId, date)];
 
   /* Opening a different branch or day loads whatever is already written.
      Done during render rather than in an effect, so the fields are never
@@ -420,15 +438,19 @@ function DayForm({
     (c) => c.requiresNote && (entry.amounts[c.id] || 0) > 0 && !(notes[c.id] || "").trim()
   );
 
-  const sunday = isSunday(date);
-  const locked = isLocked(date, today);
-  const allowed = can(user, "edit-book");
+  /* The server's reason when it has given one; the local rules only until it
+     has, or if it can't be reached. */
+  const reason = day.data?.lockReason;
+  const sunday = reason ? reason === "sunday" : isSunday(date);
+  const locked = day.data ? reason === "month_locked" : isLocked(date, today);
+  const allowed = can(user, "edit-book") && reason !== "no_permission";
+  const until = day.data?.editableUntil ?? editDeadline(date);
   const readOnly = locked || !allowed || sunday;
   /* Nothing can be typed until the day's figures are here to type over. */
-  const inputsOff = readOnly || loading || saving;
+  const inputsOff = readOnly || loading || dayPending || saving;
 
   const hasSomething = entry.revenue > 0 || filledLines > 0;
-  const dirty = !readOnly && !loading && fingerprint(entry) !== fingerprint(stored);
+  const dirty = !readOnly && !loading && !dayPending && fingerprint(entry) !== fingerprint(stored);
   const canSave = !inputsOff && hasSomething && !missingNote && (dirty || !stored);
 
   /* Closing the tab or reloading with figures unsaved asks the browser to warn. */
@@ -486,6 +508,21 @@ function DayForm({
         : result.error
     );
     return false;
+  };
+
+  const clearDay = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError("");
+    const result = await clearEntry(branchId, date, stored?.version);
+    setSaving(false);
+    setConfirmClear(false);
+    if (!result.ok)
+      setSaveError(
+        result.conflict
+          ? "Someone else changed this day first. Their figures are showing now — look again before clearing."
+          : result.error
+      );
   };
 
   const saveAndNext = async () => {
@@ -677,10 +714,20 @@ function DayForm({
             ) : (
               !sunday && <div className="text-ink-muted">Not written up yet.</div>
             )}
+            {stored && !readOnly && (
+              <button
+                onClick={() => setConfirmClear(true)}
+                disabled={saving}
+                className="flex items-center gap-1.5 -my-[13px] py-[13px] text-left text-ink-muted hover:text-cancelled cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Clear this day
+              </button>
+            )}
             {firstMissing && !readOnly && (
               <button
                 onClick={() => go({ branchId, date: firstMissing })}
-                className="flex items-center gap-1 text-amber-hover hover:underline cursor-pointer"
+                className="flex items-center gap-1 -my-[13px] py-[13px] text-left text-amber-hover hover:underline cursor-pointer"
               >
                 First missing day this month: {sentenceDate(firstMissing)}
                 <ArrowRight className="w-3 h-3" />
@@ -689,7 +736,7 @@ function DayForm({
             {!readOnly && (
               <div className="flex items-center gap-1.5 text-ink-subtle">
                 <Lock className="w-3 h-3 shrink-0" />
-                Open for changes until {sentenceDate(editDeadline(date))}
+                Open for changes until {sentenceDate(until)}
               </div>
             )}
           </div>
@@ -722,7 +769,7 @@ function DayForm({
             <Lock className="w-4 h-4 text-ink-muted shrink-0 mt-0.5" />
             <div className="text-[13px] text-ink-secondary">
               <span className="font-semibold text-ink">This month is closed.</span> It could be
-              corrected until {sentenceDate(editDeadline(date))}. The figures can be read but not
+              corrected until {sentenceDate(until)}. The figures can be read but not
               changed.
             </div>
           </div>
@@ -903,6 +950,46 @@ function DayForm({
           </p>
         )}
       </div>
+
+      {/* ── CLEARING A DAY: ask first, it empties every figure ──────────── */}
+      {confirmClear && (
+        <div
+          className="fixed inset-0 z-50 bg-ink/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="clear-title"
+        >
+          <div className={`${CARD} w-full max-w-sm p-5 shadow-xl`}>
+            <h2 id="clear-title" className={`${syne.className} text-base font-bold text-ink`}>
+              Clear {branchShort(branches, branchId)}, {sentenceDate(date)}?
+            </h2>
+            <p className="text-[13px] text-ink-muted mt-1">
+              This empties the revenue and every amount, and the day goes back to
+              &quot;not written up&quot;. It can be written again until{" "}
+              {sentenceDate(until)}.
+            </p>
+            <div className="mt-5 space-y-2">
+              <button
+                autoFocus
+                onClick={clearDay}
+                disabled={saving}
+                aria-busy={saving}
+                className={`${DANGER} w-full`}
+              >
+                {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+                {saving ? "Clearing…" : "Clear the day"}
+              </button>
+              <button
+                onClick={() => setConfirmClear(false)}
+                disabled={saving}
+                className={`${SECONDARY} w-full`}
+              >
+                Keep it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── UNSAVED FIGURES: ask before moving on ────────────────────────── */}
       {pending && (

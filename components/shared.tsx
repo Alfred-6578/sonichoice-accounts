@@ -137,19 +137,19 @@ export function MonthNav({
       <button
         onClick={() => step(-1)}
         aria-label="Previous month"
-        className="w-9 h-9 rounded-lg border border-border flex items-center justify-center text-ink-muted hover:bg-surface cursor-pointer"
+        className="w-11 h-11 shrink-0 rounded-lg border border-border flex items-center justify-center text-ink-muted hover:bg-surface cursor-pointer"
       >
         <ChevronLeft className="w-4 h-4" />
       </button>
       <div
-        className={`${syne.className} min-w-[150px] text-center text-sm font-bold text-ink`}
+        className={`${syne.className} flex-1 min-w-[140px] text-center text-sm font-bold text-ink whitespace-nowrap`}
       >
         {MONTH_NAMES[month]} {year}
       </div>
       <button
         onClick={() => step(1)}
         aria-label="Next month"
-        className="w-9 h-9 rounded-lg border border-border flex items-center justify-center text-ink-muted hover:bg-surface cursor-pointer"
+        className="w-11 h-11 shrink-0 rounded-lg border border-border flex items-center justify-center text-ink-muted hover:bg-surface cursor-pointer"
       >
         <ChevronRight className="w-4 h-4" />
       </button>
@@ -178,7 +178,7 @@ export function BranchTabs({
         <button
           key={b.id}
           onClick={() => onChange(b.id)}
-          className={`flex-1 whitespace-nowrap px-3 py-2 rounded-lg text-sm transition cursor-pointer ${
+          className={`flex-1 whitespace-nowrap px-3 min-h-10 rounded-lg text-sm transition cursor-pointer ${
             value === b.id
               ? "bg-surface-raised text-ink font-semibold shadow-[0_1px_2px_rgba(17,24,39,0.06)]"
               : "text-ink-muted hover:text-ink"
@@ -216,7 +216,7 @@ export function Figure({
       <div className={`${mono.className} text-lg font-medium truncate ${colour}`}>
         {value}
       </div>
-      {hint && <div className="text-[11px] text-ink-subtle truncate">{hint}</div>}
+      {hint && <div className="text-[11px] leading-snug text-ink-subtle">{hint}</div>}
     </div>
   );
 }
@@ -240,7 +240,7 @@ export function PageTitle({
         </h1>
         {subtitle && <p className="text-sm text-ink-muted mt-1">{subtitle}</p>}
       </div>
-      {children && <div className="shrink-0">{children}</div>}
+      {children && <div className="min-w-0 vsm:shrink-0">{children}</div>}
     </div>
   );
 }
@@ -281,13 +281,15 @@ export function BookStatus({
   );
 }
 
-/** The month a screen opens on: this one, by the server's calendar. */
+/**
+ * The month a screen opens on: this one, by the server's calendar. Follows
+ * the server's date until the person picks a month themselves — the device
+ * date stands in for the first moment, and may be in a different month.
+ */
 export function useOpeningMonth(today: string) {
-  const [year, setYear] = useState(() => Number(today.slice(0, 4)));
-  const [month, setMonth] = useState(() => Number(today.slice(5, 7)) - 1);
-  const go = (y: number, m: number) => {
-    setYear(y);
-    setMonth(m);
-  };
+  const [picked, setPicked] = useState<{ year: number; month: number } | null>(null);
+  const year = picked?.year ?? Number(today.slice(0, 4));
+  const month = picked?.month ?? Number(today.slice(5, 7)) - 1;
+  const go = (y: number, m: number) => setPicked({ year: y, month: m });
   return { year, month, go };
 }

@@ -11,10 +11,12 @@ npm install
 npm run dev     # localhost:3000
 ```
 
-Sign in with one of the demo accounts listed on the sign-in page (one per
-role: admin, accountant, viewer; password `sonichoice123`).
+The app talks to the accounts API
+(`https://accounts-api.sonichoicelogistics.com`), proxied through
+`/api/v1` on its own origin — see `next.config.ts`. Set `ACCOUNTS_API_URL` in
+`.env.local` to use a different server. Sign in with an account an admin has
+created for you on that server.
 
-Figures, staff and branches currently live in the browser; there is no
-backend yet, so sign-in shapes what each role sees but does not secure the data. See
-[CLAUDE.md](CLAUDE.md) for the data model, the decisions behind it, and what
-the accounting team has and has not confirmed.
+See [CLAUDE.md](CLAUDE.md) for the data model, the decisions behind it, how
+the app talks to the API, and what the accounting team has and has not
+confirmed.

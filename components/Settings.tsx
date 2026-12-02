@@ -307,7 +307,7 @@ function LineRow({
       </button>
 
       {open && (
-        <div className="px-4 pb-4 pt-1 pl-13">
+        <div className="px-4 pb-4 pt-1 tny:pl-13">
           {category.archived ? (
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-[13px] text-ink-muted flex-1 min-w-48">

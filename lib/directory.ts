@@ -15,7 +15,6 @@
 
 import { useSyncExternalStore } from "react";
 import { Ledger, monthKey, salaryKey, workingDays, entryKey } from "./accounting";
-import { MIN_PASSWORD } from "./password";
 import { ApiError, Outcome, api, attempt, onSignedOut } from "./api";
 import { Loadable, resource, useResource } from "./resource";
 
@@ -55,6 +54,9 @@ export type Branch = {
 };
 
 export type Result = { ok: true } | { ok: false; error: string };
+
+/** The server's minimum (`minPasswordLength` in /config); it checks again. */
+export const MIN_PASSWORD = 8;
 const fail = (error: string): Result => ({ ok: false, error });
 const OK: Result = { ok: true };
 
@@ -259,6 +261,30 @@ export async function changePassword(current: string, next: string): Promise<Res
     currentPassword: current,
     newPassword: next,
   });
+  return result.ok ? OK : fail(result.error);
+}
+
+/* Earlier builds kept the whole book, staff and a sign-in in this browser.
+   Nothing reads them any more; remove them so a demo book can't linger on a
+   shared office computer. */
+if (typeof window !== "undefined") {
+  try {
+    for (const key of [
+      "sonichoice.accounting.v1",
+      "sonichoice.accounts.users.v1",
+      "sonichoice.accounts.branches.v1",
+      "sonichoice.accounts.session.v1",
+    ])
+      window.localStorage.removeItem(key);
+  } catch {
+    /* Storage blocked (private window): nothing there to clean. */
+  }
+}
+
+/** Signs every other browser out and keeps this one. */
+export async function signOutOtherDevices(): Promise<Result> {
+  if (!currentUser()) return fail("You are signed out.");
+  const result = await attempt("POST", "/auth/logout-others");
   return result.ok ? OK : fail(result.error);
 }
 
